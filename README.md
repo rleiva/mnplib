@@ -573,6 +573,53 @@ The current priority is to stabilize:
 * automated classification and regression workflows;
 * examples and documentation.
 
+### Standalone Time-Series Analysis
+
+Analyze temporal information without fitting a forecasting model:
+
+```python
+from mnplib.timeseries import TimeSeriesAnalysis
+
+analysis = TimeSeriesAnalysis(max_lag=100).fit(data)
+auto_miscoding = analysis.lag_analysis()
+selected_lags = analysis.select_lags()
+selected_report = analysis.subset_analysis(selected_lags)
+```
+
+`data` must be a finite numeric series with more observations than `max_lag`.
+Lag 1 denotes the immediately preceding observation. Every diagnostic uses the
+same target positions, starting at `max_lag`. With `max_lag="auto"` (the default),
+the largest lag is `floor(sqrt(n_observations))`.
+
+Pass `X` to analyze exogenous lags alongside target lags:
+
+```python
+analysis = TimeSeriesAnalysis(max_lag=12).fit(y, X)
+lags = analysis.lag_analysis()
+auto = lags.query("source == 'target'")
+cross = lags.query("source == 'exogenous'")
+joint = analysis.subset_analysis(["y_lag_1", "y_lag_2"])
+selection = analysis.select_lags(return_details=True)
+ranking = analysis.rank_lags(max_features=5, return_details=True)
+pairwise = analysis.pairwise_miscoding_matrix()
+```
+
+Inputs must be chronologically ordered and equally spaced. Exogenous rows align
+with the target by position; DataFrame column names identify their variables.
+Selection and ranking return feature names by default. Detailed output includes
+labelled paths and the empirical reliability fields supplied by `Miscoding`.
+Sparse estimates remain numerical; inspect `is_reliable`, `failure_reason`, and
+joint-state occupancy before interpreting them. Pairwise miscoding is computed
+only when explicitly requested. These diagnostics measure empirical information,
+not causality or held-out forecasting accuracy.
+
+The [time-series analysis notebook](examples/TimeSeriesAnalysis.ipynb) showcases
+synthetic signals, Mauna Loa weekly CO2, and US macroeconomic data. It includes
+joint window-size comparisons on common target rows and rolling analysis, plus
+copper-market forecasting with chronological holdouts and persistence baselines. The
+`TimeSeries` forecasting class delegates its `lag_analysis()` method to this
+same analysis implementation.
+
 ### Candidate-specific time-series forecasts
 
 ```python

@@ -77,6 +77,8 @@ class LaggedRepresentationBuilder:
             window_size=window_size,
             exogenous_feature_names=exogenous_names,
         )
+        if len(set(representation.feature_names)) != len(representation.feature_names):
+            raise ValueError("Lagged feature names must be unique; exogenous names must be distinct and not 'y'.")
         return representation, X_array, exogenous_names
 
     def resolve_window_size(self, n_samples: int) -> int:
@@ -87,6 +89,9 @@ class LaggedRepresentationBuilder:
         if self.window_size == "auto":
             window_size = max(1, int(np.sqrt(n_samples)))
         else:
+            if (isinstance(self.window_size, (bool, np.bool_))
+                    or not isinstance(self.window_size, (int, np.integer))):
+                raise ValueError("window_size must be a positive integer or 'auto'.")
             window_size = int(self.window_size)
 
         if window_size < 1:
@@ -122,7 +127,8 @@ class LaggedRepresentationBuilder:
                 raise ValueError(f"X and y have inconsistent lengths: {len(X)} != {n_samples}.")
             if not all(pd.api.types.is_numeric_dtype(dtype) for dtype in X.dtypes):
                 raise ValueError("TimeSeries requires numeric exogenous variables.")
-            return X.to_numpy(dtype=float), tuple(str(name) for name in _resolve_feature_names(X))
+            X_array = check_array(X, dtype=float, ensure_2d=True)
+            return X_array, tuple(str(name) for name in _resolve_feature_names(X))
 
         X_array = check_array(X, dtype=float, ensure_2d=True)
         if X_array.shape[0] != n_samples:

@@ -30,8 +30,8 @@ from mnplib.automl.results import candidate_results_dataframe
 
 from .._diagnostics import warn_unreliable_estimate
 from .._types import XType
-from ..miscoding import Miscoding
 from ..nescience import Nescience
+from .analysis import TimeSeriesAnalysis
 from .lagged import LaggedRepresentationBuilder, WindowSize
 from .searchers import (
     ARIMASearcher,
@@ -326,44 +326,21 @@ class TimeSeries(BaseEstimator):
                                    if key not in explanation and key != "model_name"}
         return explanation
 
-    def _auto_lag_analysis(self, *, min_lag: int = 1, max_lag: int | None = None) -> pd.DataFrame:
-        """Analyze target autocoding diagnostics by lag."""
-        check_is_fitted(self)
-        values = np.asarray(self.y_, dtype=float)
-        return self._lag_analysis(values=values, target=values, prefix="y", min_lag=min_lag, max_lag=max_lag)
-
-    def _cross_lag_analysis(
-        self,
-        attribute: int | str,
-        *,
-        min_lag: int = 1,
-        max_lag: int | None = None,
-    ) -> pd.DataFrame:
-        """Analyze lag diagnostics between an exogenous attribute and the target."""
-        check_is_fitted(self)
-        if self.X_exogenous_ is None:
-            raise ValueError("Exogenous lag analysis requires X data.")
-        index = self._resolve_attribute(attribute)
-        name = self.exogenous_feature_names_[index]
-        return self._lag_analysis(
-            values=np.asarray(self.X_exogenous_[:, index], dtype=float),
-            target=np.asarray(self.y_, dtype=float),
-            prefix=name,
-            min_lag=min_lag,
-            max_lag=max_lag,
-            attribute=name,
-        )
-
     def lag_analysis(self, *, max_lag: int | None = None) -> pd.DataFrame:
-        """Return target and exogenous lag diagnostics in one table."""
+        """Return aligned target and exogenous lag diagnostics.
+
+        max_lag defaults to the fitted window size and must be smaller than the
+        series length. All rows use the same target positions. For analysis
+        without forecasting, fit TimeSeriesAnalysis directly.
+        """
         check_is_fitted(self)
-        tables = [self._auto_lag_analysis(max_lag=max_lag)]
-        if self.X_exogenous_ is not None:
-            tables.extend(
-                self._cross_lag_analysis(name, max_lag=max_lag)
-                for name in self.exogenous_feature_names_
-            )
-        return pd.concat(tables, ignore_index=True)
+        X = None if self.X_exogenous_ is None else pd.DataFrame(
+            self.X_exogenous_, columns=self.exogenous_feature_names_
+        )
+        return TimeSeriesAnalysis(
+            max_lag=self.window_size_ if max_lag is None else max_lag,
+            X_type=self.X_type,
+        ).fit(self.y_, X).lag_analysis()
 
     #
     # Searcher orchestration
@@ -431,58 +408,6 @@ class TimeSeries(BaseEstimator):
             self.diagnostics_.extend(report.diagnostics)
 
     #
-    # Lag diagnostics
-    #
-
-    def _lag_analysis(
-        self,
-        *,
-        values,
-        target,
-        prefix: str,
-        min_lag: int,
-        max_lag: int | None,
-        attribute: str | None = None,
-    ) -> pd.DataFrame:
-        if int(min_lag) < 1:
-            raise ValueError("min_lag must be positive.")
-        if max_lag is not None and (isinstance(max_lag, bool) or not isinstance(max_lag, (int, np.integer)) or max_lag < 1):
-            raise ValueError("max_lag must be a positive integer.")
-        effective_max_lag = self.window_size_ if max_lag is None else int(max_lag)
-        effective_max_lag = min(effective_max_lag, len(target) - 1)
-
-        rows = []
-        for lag in range(int(min_lag), effective_max_lag + 1):
-            diagnostic = self._single_lag_miscoding(values=values, target=target, lag=lag)
-            deficiency = float(diagnostic["deficiency"])
-            surplus = float(diagnostic["surplus"])
-            row = {
-                "lag": int(lag),
-                "feature_name": f"{prefix}_lag_{lag}",
-                "deficiency": deficiency,
-                "surplus": surplus,
-                "miscoding": float(diagnostic["miscoding"]),
-                **{key: diagnostic[key] for key in (
-                    "is_reliable", "failure_reason", "resolved_n_bins", "n_samples",
-                    "n_observed_joint_states", "mean_joint_occupancy",
-                    "n_singleton_joint_states", "singleton_fraction",
-                )},
-            }
-            if attribute is not None:
-                row["attribute"] = attribute
-            rows.append(row)
-
-        return pd.DataFrame(rows)
-
-    def _single_lag_miscoding(self, *, values, target, lag: int) -> pd.Series:
-        metric = self._make_miscoding()
-        metric.fit(
-            np.asarray(values[:-lag], dtype=float).reshape(-1, 1),
-            np.asarray(target[lag:], dtype=float),
-        )
-        return metric.feature_analysis().iloc[0]
-
-    #
     # Metric factories
     #
 
@@ -492,13 +417,6 @@ class TimeSeries(BaseEstimator):
             X_type=self.X_type,
             y_type="numeric",
             weight=self.weight,
-        )
-
-    def _make_miscoding(self) -> Miscoding:
-        """Return the miscoding metric for the lagged representation."""
-        return Miscoding(
-            X_type=self.X_type,
-            y_type="numeric",
         )
 
     #
@@ -547,16 +465,6 @@ class TimeSeries(BaseEstimator):
                     f"X_future must have shape ({steps}, {n_exogenous}). Got {future.shape}."
                 )
         return history, future
-
-    def _resolve_attribute(self, attribute) -> int:
-        if isinstance(attribute, str):
-            if attribute not in self.exogenous_feature_names_:
-                raise ValueError(f"Unknown exogenous attribute {attribute!r}.")
-            return self.exogenous_feature_names_.index(attribute)
-        index = int(attribute)
-        if index < 0 or index >= len(self.exogenous_feature_names_):
-            raise ValueError(f"attribute index {index} is outside the valid range.")
-        return index
 
     def _selected_lags_from_indices(self, indices) -> list[dict[str, object]]:
         selected_lags = []
@@ -608,8 +516,6 @@ class TimeSeries(BaseEstimator):
         })
         if self.X_type not in self._VALID_X_TYPES:
             raise ValueError(f"Valid options for X_type are {self._VALID_X_TYPES}. Got {self.X_type!r}.")
-        if self.window_size != "auto" and int(self.window_size) < 1:
-            raise ValueError("window_size must be a positive integer or 'auto'.")
         if self.models is not None:
             if isinstance(self.models, str) or len(self.models) == 0:
                 raise ValueError("models must be a non-empty sequence of model-family names.")

@@ -201,7 +201,7 @@ def test_exogenous_data_feature_names_forecast_and_cross_lag_analysis():
     assert forecast.shape == (3,)
     assert list(cross["lag"]) == [1, 2, 3]
     assert "attribute" in cross.columns
-    assert set(all_lags.get("attribute", pd.Series(dtype=object)).dropna()).issubset({"temperature", "demand"})
+    assert set(all_lags.query("source == 'exogenous'")["attribute"]) == {"temperature", "demand"}
 
 
 def test_model_family_filtering():
