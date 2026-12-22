@@ -188,6 +188,18 @@ length; all three values are zero for a constant target. The scalar
 `mnplib.miscoding.miscoding(deficiency=..., surplus=...)` helper combines
 already-computed components without fitting.
 
+`feature_analysis()` marks single-state columns with `is_constant`.
+For a varying target, a constant feature has deficiency 1, surplus 0, and
+miscoding `1 / sqrt(2)`. This is the empty-subset score, not evidence of
+predictive information. For a constant target, a constant feature scores zero.
+
+Explicit subset reports retain the requested column names, indices, and mask.
+Only nonconstant columns determine the bin count, code lengths, and reliability.
+A constant-only subset uses the empty-subset calculation. Selection, ranking,
+and AutoML feature searches skip constants without renumbering columns.
+Classification and regression searches require at least one varying feature;
+predictions and exported pipelines accept the full original input layout.
+
 Subset analysis reports metrics, reliability, and selected-feature metadata without computing pairwise miscoding. For detailed selection and ranking reports, `include_pairwise_miscoding=False` omits the `pairwise_miscoding` field without changing metric values, reliability decisions, selection, or ranking paths. The functional `rank_features` and `select_features` helpers accept the same option. Fitted data and variable types are snapshots; refitting resets caches. Serialize concurrent access to a retained estimator, as its lazy caches are mutable.
 
 #### Debug Diagnostics
@@ -231,7 +243,7 @@ these fields in their paths. Functional `feature_analysis`, `subset_analysis`,
 
 #### Discretization
 
-Metrics and model searches resolve numeric discretization internally. `Miscoding` uses `max(2, floor(2 * n_samples**(1/3) / log2(d + 1)))` bins for a subset of `d` features, excluding the target. It applies that count consistently to joint and marginal distributions. Feature diagnostics use `d=1`; pairwise miscoding uses `d=2`.
+Metrics and model searches resolve numeric discretization internally. `Miscoding` uses `max(2, floor(2 * n_samples**(1/3) / log2(d + 1)))` bins for `d` nonconstant features, excluding the target, when `d > 0`. It applies that count consistently to joint and marginal distributions. Individual varying features use `d=1`; pairs of varying features use `d=2`.
 
 `Inaccuracy` and `Surfeit` use the target-vector rule, `max(2, floor(2 * n_samples**(1/3)))`. Inaccuracy shares the count across target, prediction, and joint distributions. Regression anomaly detection uses the same vector rule with common target-domain bin edges. Nescience, AutoML, and time series delegate to these component policies.
 
@@ -621,6 +633,12 @@ copper-market forecasting with chronological holdouts and persistence baselines.
 same analysis implementation.
 
 ### Candidate-specific time-series forecasts
+
+Lag searches exclude columns that are constant on the aligned training rows.
+Autoregression uses an intercept when no lag varies. Moving averages and
+exponential smoothing require contiguous lags, so windows containing constant
+lags are skipped with a `constant_lag` diagnostic unless the window and target
+share a single value. In that case the forecast is that value.
 
 ```python
 from mnplib.timeseries import TimeSeries

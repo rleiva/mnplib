@@ -60,11 +60,44 @@ def test_forecast_returns_requested_number_of_steps():
     assert np.all(np.isfinite(forecast))
 
 
-def test_intercept_only_forecast_retains_estimator_input_coordinates():
-    ts = TimeSeries(window_size=3, models=["autoregressive"]).fit(np.ones(40))
+@pytest.mark.parametrize("family", ["autoregressive", "moving_average", "exponential_smoothing"])
+def test_constant_history_uses_an_intercept_without_lag_inputs(family):
+    ts = TimeSeries(window_size=3, models=[family]).fit(np.full(40, 4.5))
+    for candidate in ts.candidate_results_:
+        assert candidate.artifacts.subset == []
+        assert candidate.artifacts.description.feature_indices == ()
+        np.testing.assert_array_equal(ts.forecast(3, candidate=candidate.name), np.full(3, 4.5))
+    assert ts.selected_lags_ == []
+    assert ts.analysis()["resolved_n_bins"] is None
+
+
+def test_intercept_only_forecast_retains_varying_estimator_input_coordinates():
+    ts = TimeSeries(window_size=3, models=["autoregressive"]).fit(np.r_[0, np.ones(39)])
     assert ts.best_artifacts_.subset == []
-    assert ts.best_artifacts_.description.feature_indices
+    assert ts.best_artifacts_.description.feature_indices == (2,)
     np.testing.assert_array_equal(ts.forecast(3), np.ones(3))
+
+
+def test_autoregressive_fallback_ignores_constant_lags():
+    y = np.r_[np.zeros(39), 1.0]
+    X = pd.DataFrame({"fixed": np.ones(40), "signal": np.arange(40.)})
+    model = TimeSeries(window_size=3, models=["autoregressive"],
+                       search_options={"autoregressive": {"min_improvement": 1.0}}).fit(y, X)
+    indices = model.best_artifacts_.description.feature_indices
+    assert len(indices) == 1
+    assert indices[0] in (6, 7, 8)
+    assert np.isfinite(model.forecast(2)).all()
+
+
+@pytest.mark.parametrize("family", ["moving_average", "exponential_smoothing"])
+def test_fixed_windows_do_not_bridge_constant_lags(family):
+    y = np.r_[np.zeros(38), 1.0, 2.0]
+    with pytest.warns(RuntimeWarning, match="sparsely populated"):
+        model = TimeSeries(window_size=3, models=[family]).fit(y)
+    assert all(result.artifacts.subset == [0] for result in model.candidate_results_)
+    assert {item["window"] for item in model.diagnostics_ if item["reason"] == "constant_lag"} == {2, 3}
+    with pytest.raises(ValueError, match="constant lags"):
+        TimeSeries(window_size=3, models=[family], search_options={family: {"windows": [2]}}).fit(y)
 
 
 def test_fitted_values_align_with_training_observations():

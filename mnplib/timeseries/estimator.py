@@ -161,6 +161,8 @@ class TimeSeries(BaseEstimator):
             if np.isfinite(result.nescience)
         ]
         if not valid_results:
+            if any(item.get("reason") == "constant_lag" for item in self.diagnostics_):
+                raise ValueError("No eligible forecast candidate: the requested windows contain constant lags.")
             if self.diagnostics_ and all(
                 item.get("reason") == "unsupported_model_description"
                 for item in self.diagnostics_

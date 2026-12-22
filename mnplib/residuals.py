@@ -379,16 +379,16 @@ class ResidualAnalysis(BaseEstimator):
         )
         metric.fit(self.X_frame_.iloc[indices].reset_index(drop=True), correction_target)
 
-        features = metric.feature_analysis()
         selection = metric.select_features(
             max_features=max_features,
             return_details=True,
+            include_pairwise_miscoding=False,
         )
 
         return {
             **base,
             "status": "ok",
-            "feature_analysis": features,
+            "feature_analysis": selection["features"],
             "selected_feature_names": list(selection["selected_feature_names"]),
             "selected_features": list(selection["selected_features"]),
             "selection_path": selection["path"],
@@ -751,6 +751,7 @@ class ResidualAnalysis(BaseEstimator):
                 "deficiency",
                 "surplus",
                 "miscoding",
+                "is_constant",
                 "is_reliable",
                 "failure_reason",
                 "resolved_n_bins",

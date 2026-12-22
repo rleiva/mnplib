@@ -20,7 +20,7 @@ class FixedLinearForecaster(BaseEstimator, RegressorMixin):
 
     This estimator is used for moving-average and exponential-smoothing
     candidates. It behaves like a scikit-learn regressor but does not learn
-    coefficients from data.
+    coefficients from data. Empty weights specify an intercept-only forecast.
     """
 
     def __init__(self, weights, intercept: float = 0.0, name: str = "fixed_linear"):
@@ -29,7 +29,7 @@ class FixedLinearForecaster(BaseEstimator, RegressorMixin):
         self.name = name
 
     def fit(self, X, y=None):
-        X = check_array(X, dtype=float)
+        X = check_array(X, dtype=float, ensure_min_features=0)
         weights = np.asarray(self.weights, dtype=float)
         if weights.ndim != 1:
             raise ValueError("weights must be one-dimensional.")
@@ -44,7 +44,7 @@ class FixedLinearForecaster(BaseEstimator, RegressorMixin):
 
     def predict(self, X):
         check_is_fitted(self)
-        return check_array(X, dtype=float) @ self.weights_ + self.intercept_
+        return check_array(X, dtype=float, ensure_min_features=0) @ self.weights_ + self.intercept_
 
     def score(self, X, y):
         check_is_fitted(self)

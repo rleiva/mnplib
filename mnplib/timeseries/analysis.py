@@ -27,6 +27,8 @@ class TimeSeriesAnalysis(BaseEstimator):
     Inputs must be finite, chronologically ordered, equally spaced observations.
     Optional exogenous rows align with y by position, not by pandas index labels.
     Lag 1 is the preceding observation; contemporaneous inputs are not included.
+    Constant lag columns are flagged in lag_analysis() and excluded from
+    selection, ranking, and empirical subset calculations.
     Reliability diagnostics describe empirical support, not causal relationships
     or out-of-sample forecasting performance. Sparse estimates remain numerical.
     """

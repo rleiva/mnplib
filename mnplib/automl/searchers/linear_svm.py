@@ -4,6 +4,7 @@ Compact linear SVM model-family searchers.
 
 from __future__ import annotations
 
+import numpy as np
 from sklearn.svm import LinearSVC, LinearSVR
 
 from mnplib.automl.wrappers import SelectedFeaturesEstimator
@@ -37,6 +38,9 @@ class LinearSVCSearcher(ModelFamilySearcher):
         results = []
         diagnostics = []
         seen = set()
+        constant = context.evaluator.nescience.miscoding_.constant_features_
+        selected = np.flatnonzero(~constant) if constant.any() else None
+        X = context.X if selected is None else context.X[:, selected]
 
         for C in self.C_values:
             if C in seen:
@@ -51,7 +55,7 @@ class LinearSVCSearcher(ModelFamilySearcher):
                 random_state=self.random_state,
             )
             try:
-                converged = fit_with_convergence_flag(model, context.X, context.y)
+                converged = fit_with_convergence_flag(model, X, context.y)
             except Exception as exc:
                 diagnostics.append(
                     {
@@ -70,11 +74,20 @@ class LinearSVCSearcher(ModelFamilySearcher):
                     "C": float(C),
                 })
 
+            public_model = model
+            if selected is not None:
+                public_model = SelectedFeaturesEstimator(
+                    model, selected, n_features_in=context.X.shape[1],
+                    feature_names=context.feature_names,
+                )
             results.append(
                 context.evaluator.evaluate(
                     name=f"linear_svc_C_{C:.6g}",
                     family=self.family,
                     model=model,
+                    feature_indices=selected,
+                    X_adapter=X,
+                    result_model=public_model,
                     hyperparameters={"C": float(C)},
                 )
             )

@@ -48,13 +48,21 @@ class AutoregressiveSearcher(ModelFamilySearcher):
     family = "autoregressive"
 
     def search(self, context: TimeSeriesSearchContext):
-        selection = context.evaluator.nescience.miscoding_.select_features(
-            return_details=True, min_improvement=context.min_improvement
+        metric = context.evaluator.nescience.miscoding_
+        selection = metric.select_features(
+            return_details=True, min_improvement=context.min_improvement,
+            include_pairwise_miscoding=False,
         )
-        subset = ensure_non_empty_subset(selection["mask"], context)
-        selected = np.flatnonzero(subset)
+        selected = np.flatnonzero(selection["mask"])
+        if not selected.size:
+            features = selection["features"]
+            selected = features.loc[~features["is_constant"], "feature_index"].head(1).to_numpy()
 
-        model = LinearRegression().fit(context.X[:, selected], context.y)
+        if selected.size:
+            model = LinearRegression()
+        else:
+            model = FixedLinearForecaster(weights=[], intercept=np.mean(context.y))
+        model.fit(context.X[:, selected], context.y)
         model_name = "autoregressive"
         artifacts = time_series_model_artifacts(
             model, context.X[:, selected],
@@ -87,13 +95,11 @@ class MovingAverageSearcher(ModelFamilySearcher):
     family = "moving_average"
 
     def search(self, context: TimeSeriesSearchContext):
-        results = []
-        for window in context.moving_average_windows:
-            subset = target_lag_subset(context, window)
-            selected = np.flatnonzero(subset)
+        results, diagnostics = [], []
+        windows = _target_windows(context, context.moving_average_windows, self.family, diagnostics)
+        for window, selected in windows:
             model_name = f"moving_average_{window}"
-            weights = moving_average_weights(window)
-            model = FixedLinearForecaster(weights=weights, name=model_name)
+            model = _window_model(moving_average_weights(window), selected, context, model_name)
             model.fit(context.X[:, selected], context.y)
             artifacts = time_series_model_artifacts(
                 model, context.X[:, selected],
@@ -117,7 +123,7 @@ class MovingAverageSearcher(ModelFamilySearcher):
                     result_factory=TimeSeriesCandidateResult,
                 )
             )
-        return search_report(self.family, results)
+        return search_report(self.family, results, diagnostics)
 
 
 class ExponentialSmoothingSearcher(ModelFamilySearcher):
@@ -128,14 +134,13 @@ class ExponentialSmoothingSearcher(ModelFamilySearcher):
     family = "exponential_smoothing"
 
     def search(self, context: TimeSeriesSearchContext):
-        results = []
-        for window in context.smoothing_windows:
-            subset = target_lag_subset(context, window)
-            selected = np.flatnonzero(subset)
+        results, diagnostics = [], []
+        windows = _target_windows(context, context.smoothing_windows, self.family, diagnostics)
+        for window, selected in windows:
             for alpha in context.smoothing_alphas:
                 model_name = f"exponential_smoothing_w{window}_a{alpha:g}"
                 weights = exponential_smoothing_weights(window, alpha)
-                model = FixedLinearForecaster(weights=weights, name=model_name)
+                model = _window_model(weights, selected, context, model_name)
                 model.fit(context.X[:, selected], context.y)
                 artifacts = time_series_model_artifacts(
                     model, context.X[:, selected],
@@ -159,7 +164,7 @@ class ExponentialSmoothingSearcher(ModelFamilySearcher):
                         result_factory=TimeSeriesCandidateResult,
                     )
                 )
-        return search_report(self.family, results)
+        return search_report(self.family, results, diagnostics)
 
 
 class ARIMASearcher(ModelFamilySearcher):
@@ -182,29 +187,23 @@ class StateSpaceSearcher(ARIMASearcher):
     family = "state_space"
 
 
-def target_lag_subset(context: TimeSeriesSearchContext, n_lags: int) -> np.ndarray:
-    """
-    Return a feature mask selecting target-history lags.
-    """
-    n_lags = min(max(1, int(n_lags)), int(context.window_size))
-    subset = np.zeros(context.X.shape[1], dtype=bool)
-    subset[:n_lags] = True
-    return subset
+def _target_windows(context, windows, family, diagnostics):
+    """Keep contiguous windows intact; a uniform history needs only an intercept."""
+    constant = context.evaluator.nescience.miscoding_.constant_features_
+    uniform_target = np.all(context.y == context.y[0])
+    for window in windows:
+        if not constant[:window].any():
+            yield window, np.arange(window)
+        elif uniform_target and constant[:window].all() and np.all(context.X[0, :window] == context.y[0]):
+            yield window, np.empty(0, dtype=int)
+        else:
+            diagnostics.append({"family": family, "window": window, "reason": "constant_lag"})
 
 
-def ensure_non_empty_subset(subset, context: TimeSeriesSearchContext) -> np.ndarray:
-    """
-    Return a non-empty subset for candidates that require fitted inputs.
-    """
-    subset = np.asarray(subset, dtype=bool).copy()
-    if np.any(subset):
-        return subset
-
-    table = context.evaluator.nescience.miscoding_.feature_analysis()
-    sort_column = "miscoding" if "miscoding" in table.columns else "deficiency"
-    best_feature = int(table.sort_values(sort_column).iloc[0]["feature_index"])
-    subset[best_feature] = True
-    return subset
+def _window_model(weights, selected, context, name):
+    if not selected.size:
+        return FixedLinearForecaster(weights=[], intercept=context.y[0], name=name)
+    return FixedLinearForecaster(weights=weights, name=name)
 
 
 def selected_feature_names(

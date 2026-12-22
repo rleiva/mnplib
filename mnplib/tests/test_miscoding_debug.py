@@ -55,12 +55,20 @@ def test_debug_code_lengths_match_empirical_distributions(kind, y_type):
 
     for selected in ([0], [1], [2], [0, 1], [0, 1, 2]):
         report = metric.subset_analysis(selected)
-        bins = _resolve_bins("adaptive", len(X), subset_size=len(selected))
-        numeric = [metric.X_isnumeric_[j] for j in selected]
-        features = empirical_distribution_array(X.iloc[:, selected], numeric=numeric, n_bins=bins)
+        effective = [j for j in selected if X.iloc[:, j].nunique() > 1]
+        if not effective:
+            empty = metric.subset_analysis([])
+            for key in DEBUG_FIELDS | JOINT_FIELDS:
+                assert report[key] == empty[key]
+                value = table.loc[selected[0], key]
+                assert pd.isna(value) if empty[key] is None else value == empty[key]
+            continue
+        bins = _resolve_bins("adaptive", len(X), subset_size=len(effective))
+        numeric = [metric.X_isnumeric_[j] for j in effective]
+        features = empirical_distribution_array(X.iloc[:, effective], numeric=numeric, n_bins=bins)
         target = empirical_distribution_array(np.asarray(y)[:, None], numeric=[metric.y_isnumeric_], n_bins=bins)
         joint = empirical_distribution_array(
-            np.column_stack([X.iloc[:, selected].to_numpy(dtype=object), y]),
+            np.column_stack([X.iloc[:, effective].to_numpy(dtype=object), y]),
             numeric=[*numeric, metric.y_isnumeric_], n_bins=bins,
         )
         assert report["code_length_bits"] == pytest.approx(features.code_length)

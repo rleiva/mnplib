@@ -210,6 +210,7 @@ def _format_table(report):
     else:
         raise ValueError("report must be a feature-analysis or lag-analysis DataFrame.")
     labels = {key: label for key, label in fields + (
+        ("is_constant", "Constant"),
         ("deficiency", "Deficiency"), ("surplus", "Surplus"), ("miscoding", "Miscoding"),
         ("is_reliable", "Reliable"), ("failure_reason", "Failure reason"),
     ) if key in report.columns}

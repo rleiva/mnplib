@@ -29,6 +29,10 @@ class SearchContext:
     feature_ranking_criterion : str = "deficiency"
     max_feature_prefixes      : int | None = None
 
+    def __post_init__(self) -> None:
+        if self.evaluator.nescience.miscoding_.constant_features_.all():
+            raise ValueError("AutoML requires at least one nonconstant feature.")
+
 
 class ModelFamilySearcher:
     """

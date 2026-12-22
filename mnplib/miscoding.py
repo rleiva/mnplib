@@ -85,10 +85,14 @@ class Miscoding(BaseEstimator):
 
     Numeric variables use uniform discretization with
     ``max(2, floor(2 * n_samples**(1/3) / log2(|S| + 1)))`` bins. The subset
-    size counts selected features, excluding the target. Joint and marginal
-    distributions use the same resolved count. Feature diagnostics use a
-    subset size of one; pairwise miscoding uses two. Larger subsets use
+    size counts nonconstant selected features, excluding the target. Joint
+    and marginal distributions use the same resolved count. A varying feature
+    uses a subset size of one; two varying features use two. Larger subsets use
     coarser bins to reduce joint sparsity.
+
+    Constant features have one observed state and zero code length. They
+    remain visible in feature reports but contribute no dimensions to subset
+    diagnostics and are excluded from selection and ranking.
 
     ``select_features()`` greedily selects features by requiring subset
     miscoding improvement. ``rank_features()`` greedily orders features for
@@ -169,6 +173,7 @@ class Miscoding(BaseEstimator):
 
         # self.target_code_length_       # Empirical code length of the target variable.
         # self.feature_code_lengths_     # Empirical code length of each individual feature.
+        # self.constant_features_        # Boolean mask of features with a single observed state.
         # self.deficiency_               # Feature-level deficiency values.
         # self.surplus_                  # Feature-level surplus values.
         # self.miscoding_                # Equal-weight RMS of feature deficiency and surplus.
@@ -225,9 +230,13 @@ class Miscoding(BaseEstimator):
             dtype=float,
         )
 
+        self.constant_features_ = self.feature_code_lengths_ == 0.0
+
         joint_lengths = np.array(
             [
-                self._empirical_statistics_for_indices(
+                self.target_code_length_
+                if self.constant_features_[j]
+                else self._empirical_statistics_for_indices(
                     features=[j], y_included=True, n_bins=n_bins,
                 ).code_length
                 for j in range(self.n_features_in_)
@@ -398,8 +407,8 @@ class Miscoding(BaseEstimator):
         pandas.DataFrame
             Table with one row per feature and the columns ``feature_index``,
             ``feature_name``, ``is_numeric``, ``code_length_bits``, ``deficiency``,
-            ``surplus``, and ``miscoding``. Rows are sorted from lowest to
-            highest miscoding. Joint-state counts, bin counts, and reliability
+            ``surplus``, ``miscoding``, and ``is_constant``. Rows are sorted by
+            increasing miscoding. Joint-state counts, bin counts, and reliability
             diagnostics are included without warnings.
 
             With ``debug=True``, ``code_length_bits`` is K(X_j); additional
@@ -418,6 +427,7 @@ class Miscoding(BaseEstimator):
             "deficiency"       : self.deficiency_,
             "surplus"          : self.surplus_,
             "miscoding"        : self.miscoding_,
+            "is_constant"      : self.constant_features_,
         })
 
         diagnostics = pd.DataFrame([
@@ -503,7 +513,10 @@ class Miscoding(BaseEstimator):
             applied, including an empty subset. Categorical variables retain
             their observed categories without binning.
             Unreliable estimates remain numerical and are reported quietly.
-            The empty subset is reliable and has no joint-state diagnostics.
+            The mask, indices, and names describe the requested columns.
+            Constant columns are ignored when resolving bins and computing
+            empirical measures. An empty or constant-only subset is reliable
+            and has no joint-state diagnostics.
 
             With ``debug=True``, the report also includes:
 
@@ -543,8 +556,8 @@ class Miscoding(BaseEstimator):
         Parameters
         ----------
         max_features : non-negative int, optional
-            Maximum number of features to select. If omitted, all features are
-            eligible.
+            Maximum number of features to select. Only nonconstant features
+            are eligible.
 
         min_improvement : float, default=0.0
             Minimum reduction in subset miscoding required to accept a feature.
@@ -660,8 +673,8 @@ class Miscoding(BaseEstimator):
         Parameters
         ----------
         max_features : non-negative int, optional
-            Maximum number of features to rank. If omitted, every feature is
-            eligible. Ranking stops when no finite extension remains.
+            Maximum number of features to rank. Only nonconstant features
+            are eligible. Ranking stops when no finite extension remains.
 
         criterion : {"deficiency", "miscoding"}, default="deficiency"
             Candidate ordering criterion. ``"deficiency"`` prioritizes the
@@ -878,6 +891,11 @@ class Miscoding(BaseEstimator):
         """
         if i == j:
             return 0.0
+        if self.constant_features_[i] or self.constant_features_[j]:
+            return self.aggregate_components(
+                deficiency=float(not self.constant_features_[j]),
+                surplus=float(not self.constant_features_[i]),
+            )
         n_bins = self._resolve_n_bins_for_subset(2)
         k_i = self._empirical_statistics_for_indices(features=[i], n_bins=n_bins).code_length
         k_j = self._empirical_statistics_for_indices(features=[j], n_bins=n_bins).code_length
@@ -912,8 +930,8 @@ class Miscoding(BaseEstimator):
         """
         Compute empirical subset deficiency, surplus, and miscoding.
         """
-        selected = list(selected)
-        if len(selected) == 0:
+        selected = [j for j in selected if not self.constant_features_[j]]
+        if not selected:
             deficiency = 0.0 if self.target_code_length_ <= 0.0 else 1.0
             return {
                 "deficiency"               : deficiency,
@@ -1011,7 +1029,7 @@ class Miscoding(BaseEstimator):
 
         for feature in range(self.n_features_in_):
 
-            if feature in selected_set:
+            if self.constant_features_[feature] or feature in selected_set:
                 continue
 
             candidate_subset = selected + [feature]
@@ -1091,8 +1109,9 @@ class Miscoding(BaseEstimator):
         """
         Validate and cap a requested feature count.
         """
+        available = int(np.count_nonzero(~self.constant_features_))
         if max_features is None:
-            return int(self.n_features_in_)
+            return available
 
         if (
             isinstance(max_features, (bool, np.bool_))
@@ -1101,7 +1120,7 @@ class Miscoding(BaseEstimator):
         ):
             raise ValueError("max_features must be a non-negative integer or None.")
 
-        return min(int(max_features), int(self.n_features_in_))
+        return min(int(max_features), available)
 
     @classmethod
     def _validate_ranking_criterion(cls, criterion: str) -> None:

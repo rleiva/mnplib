@@ -22,6 +22,7 @@ def miscoding_feature_order(
         max_features=limit,
         criterion=criterion,
         return_details=True,
+        include_pairwise_miscoding=False,
     )
 
     order = [int(index) for index in details["feature_order"]]

@@ -68,7 +68,7 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
         Criterion used to rank features for model-family prefix search.
     max_feature_prefixes : int or None, default=None
         Maximum number of ranked feature prefixes evaluated by searchers. If
-        ``None``, every feature can appear in the prefix sequence.
+        ``None``, every nonconstant feature can appear in the prefix sequence.
         Polynomial SVC evaluates one standardized prefix up to this limit.
     The canonical model string is fixed by the library because it contributes
     directly to surfeit and therefore to nescience.
@@ -129,6 +129,9 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
         """
         Fit selected internal searchers and choose minimum nescience.
 
+        Search excludes constant features and requires at least one varying
+        column. Predictions use the original feature layout.
+
         Parameters
         ----------
         X : array-like or pandas.DataFrame of shape (n_samples, n_features)
@@ -159,7 +162,7 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
             y_type             = "categorical",
             weight             = self.weight,
         )
-        self.nescience_.fit(self.X_, self.y_)
+        self.nescience_.fit(X, self.y_)
 
         self.evaluator_ = CandidateEvaluator(
             X                    = self.X_,
