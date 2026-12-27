@@ -8,7 +8,7 @@ import re
 
 from .nodes import (
     ModelNode, Constant, Label, Feature, Negate, Binary, And, Conditional,
-    Vector, Element, Index, Sum, Comprehension,
+    Vector, Element, Index, Sum, Comprehension, Recurrence,
 )
 
 OPERATORS = frozenset(("+", "-", "*", "/", "**", "<", "<=", ">", ">=", "=="))
@@ -39,7 +39,7 @@ def _index(value):
 
 def _index_name(name):
     if (not isinstance(name, str) or re.fullmatch(r"[a-z][a-z0-9_]*", name) is None
-            or iskeyword(name) or name in {"sum", "range", "at", "label"}
+            or iskeyword(name) or name in {"sum", "range", "at", "label", "recurrence"}
             or re.fullmatch(r"x[0-9]+", name)):
         raise ValueError("Iteration indices require a non-reserved lowercase identifier.")
     return name
@@ -47,7 +47,37 @@ def _index_name(name):
 
 def normalize(node: ModelNode) -> ModelNode:
     """Validate lexical scope and apply bounded, bottom-up local rewrites."""
+    if type(node) is Recurrence:
+        return _recurrence(node)
     return _normalize(node, frozenset())
+
+
+def _recurrence(node):
+    """Restrict stateful computation to a single, fixed-size root expression."""
+    lags, offset, design, transition, shock, covariance = (
+        _normalize(item, frozenset()) for item in (
+            node.lags, node.offset, node.design, node.transition, node.shock, node.covariance
+        )
+    )
+    if (type(lags) is not Vector or not lags.items
+            or any(type(x) is not Feature for x in lags.items)
+            or len({x.index for x in lags.items}) != len(lags.items)):
+        raise ValueError("Recurrence lags must be distinct input features.")
+    if type(offset) is not Constant or type(design) is not Vector or not design.items:
+        raise ValueError("A recurrence requires a scalar offset and a non-empty design.")
+    size = len(design.items)
+
+    def numeric_vector(value):
+        return (type(value) is Vector and len(value.items) == size
+                and all(type(x) is Constant for x in value.items))
+
+    if not numeric_vector(design) or not numeric_vector(shock):
+        raise ValueError("Recurrence vectors must have matching numeric dimensions.")
+    for matrix in (transition, covariance):
+        if (type(matrix) is not Vector or len(matrix.items) != size
+                or not all(numeric_vector(row) for row in matrix.items)):
+            raise ValueError("Recurrence matrices must be square and match the state dimension.")
+    return Recurrence(lags, offset, design, transition, shock, covariance)
 
 
 def _normalize(node, scope):

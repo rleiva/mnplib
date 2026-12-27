@@ -75,15 +75,16 @@ class TimeSeries(BaseEstimator):
         bound of one.
 
     models : sequence of {"autoregressive", "moving_average", "exponential_smoothing", "arima", "state_space"}, optional
-        Candidate model families to evaluate. If omitted, all supported families
-        are evaluated.
+        Defaults to autoregression, moving averages and exponential smoothing.
+        Include "arima" to search univariate nonseasonal models. Structural
+        state-space candidates are unavailable.
 
     search_options : mapping, optional
         Per-family search settings. Autoregressive accepts ``min_improvement``;
         moving_average accepts ``windows``; exponential_smoothing accepts
         ``windows`` and ``alphas``; arima accepts ``orders`` and ``max_iter``;
-        state_space accepts ``models`` and ``max_iter``. Structural model names
-        are ``"local_level"`` and ``"local_linear_trend"``.
+        ARIMA tests d in {0, 1} and p + q <= 2 by default, with up to 50
+        optimizer iterations per order. Supply triples (p, d, q) to override.
 
     weight : float, default=0.5
         Miscoding's RMS coefficient in [0, 1]. Mismodel receives 1 - weight.
@@ -167,8 +168,11 @@ class TimeSeries(BaseEstimator):
                 item.get("reason") == "unsupported_model_description"
                 for item in self.diagnostics_
             ):
-                raise ValueError("ARIMA and state-space executable descriptions are not "
-                                 "supported by model-language schema version 4.")
+                raise ValueError("Structural state-space descriptions are not supported.")
+            if any(item.get("family") == "arima" for item in self.diagnostics_):
+                reasons = sorted({item["reason"] for item in self.diagnostics_})
+                raise ValueError("No eligible forecast candidate after ARIMA search: "
+                                 + ", ".join(reasons) + ". See diagnostics_.")
             raise ValueError(
                 "No time-series candidate with finite nescience could be evaluated."
             )
@@ -195,8 +199,8 @@ class TimeSeries(BaseEstimator):
     def family_capabilities(cls) -> dict[str, dict[str, object]]:
         """Return independent capability records keyed by supported family ID.
 
-        Diagnostic-proxy subsets describe the representation used for metrics,
-        not literal inputs to the fitted ARIMA or state-space model.
+        ARIMA orders with moving-average errors use the nonconstant target
+        window as a diagnostic proxy. Orders without them report actual lags.
         """
         return {
             family: {
@@ -204,7 +208,7 @@ class TimeSeries(BaseEstimator):
                 "uses_future_exogenous": family == "autoregressive",
                 "subset_semantics": "diagnostic_proxy" if family in {"arima", "state_space"} else "lag_inputs",
                 "forecast_strategy": "native" if family in {"arima", "state_space"} else "recursive",
-                "executable_description": family not in {"arima", "state_space"},
+                "executable_description": family != "state_space",
             }
             for family in cls._VALID_MODELS
         }
@@ -361,7 +365,7 @@ class TimeSeries(BaseEstimator):
         if name == "exponential_smoothing":
             return ExponentialSmoothingSearcher()
         if name == "arima":
-            return ARIMASearcher()
+            return ARIMASearcher(**self._search_options_["arima"])
         if name == "state_space":
             return StateSpaceSearcher()
         raise RuntimeError(f"Validated unsupported model family {name!r}.")
@@ -372,6 +376,7 @@ class TimeSeries(BaseEstimator):
         context = TimeSeriesSearchContext(
             X=self.X_supervised_,
             y=self.y_supervised_,
+            series=self.y_,
             feature_names=tuple(str(name) for name in self.feature_names_in_),
             evaluator=self.evaluator_,
             window_size=self.window_size_,
@@ -393,19 +398,7 @@ class TimeSeries(BaseEstimator):
             report = searcher.search(context)
             for result in report.results:
                 capabilities = self.family_capabilities()[result.family]
-                result.metadata["subset_semantics"] = capabilities["subset_semantics"]
-                if capabilities["forecast_strategy"] == "native":
-                    optimizer = result.model.result_.mle_retvals
-                    converged = optimizer.get("converged")
-                    iterations = optimizer.get("iterations")
-                    result.metadata["converged"] = None if converged is None else bool(converged)
-                    result.metadata["optimizer_iterations"] = None if iterations is None else int(iterations)
-                    if converged is not None and not converged:
-                        self.diagnostics_.append({
-                            "candidate": result.name, "family": result.family,
-                            "reason": "not_converged", "converged": False,
-                            "optimizer_iterations": result.metadata["optimizer_iterations"],
-                        })
+                result.metadata.setdefault("subset_semantics", capabilities["subset_semantics"])
             self.results_.extend(report.results)
             self.diagnostics_.extend(report.diagnostics)
 
@@ -427,7 +420,7 @@ class TimeSeries(BaseEstimator):
 
     def _resolved_model_names(self) -> tuple[str, ...]:
         if self.models is None:
-            return self._VALID_MODELS
+            return ("autoregressive", "moving_average", "exponential_smoothing")
         return tuple(str(name) for name in self.models)
 
     def _moving_average_windows(self, family="moving_average") -> list[int]:
@@ -526,19 +519,22 @@ class TimeSeries(BaseEstimator):
                 raise ValueError(f"Unknown model names {sorted(unknown)}.")
         arima_orders = self._search_options_["arima"].get("orders")
         if arima_orders is not None:
-            if not arima_orders:
+            try:
+                orders = [tuple(order) for order in arima_orders]
+            except TypeError as exc:
+                raise ValueError("Each ARIMA order must be a three-integer tuple.") from exc
+            if not orders:
                 raise ValueError("At least one ARIMA order must be configured.")
-            for order in arima_orders:
-                try:
-                    values = tuple(int(value) for value in order)
-                except (TypeError, ValueError) as exc:
-                    raise ValueError("Each ARIMA order must be a three-integer tuple.") from exc
-                if len(values) != 3:
+            for order in orders:
+                if len(order) != 3:
                     raise ValueError("Each ARIMA order must be a three-integer tuple.")
                 if any(isinstance(value, bool) or not isinstance(value, (int, np.integer)) for value in order):
                     raise ValueError("ARIMA order values must be integers.")
-                if any(value < 0 for value in values):
+                if any(value < 0 for value in order):
                     raise ValueError("ARIMA order values must be non-negative.")
+            self._search_options_["arima"]["orders"] = tuple(
+                dict.fromkeys(tuple(map(int, order)) for order in orders)
+            )
         state_space_models = self._search_options_["state_space"].get("models")
         if state_space_models is not None:
             if not state_space_models:

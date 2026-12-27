@@ -4,7 +4,7 @@ import json
 
 from .nodes import (
     Constant, Label, Feature, Negate, Binary, And,
-    Conditional, Vector, Element, Index, Sum, Comprehension
+    Conditional, Vector, Element, Index, Sum, Comprehension, Recurrence
 )
 from .normalize import normalize
 
@@ -57,6 +57,10 @@ def _render(node):
 
     if kind is Constant:
         return format_number(node.value)
+
+    if kind is Recurrence:
+        parts = (node.lags, node.offset, node.design, node.transition, node.shock, node.covariance)
+        return "recurrence(" + ",".join(_render(x) for x in parts) + ")"
 
     if kind is Label:
         encoded = json.dumps(

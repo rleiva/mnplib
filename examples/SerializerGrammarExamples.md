@@ -43,7 +43,7 @@ Canonical feature references are `x0`,
 `and`, then conditional expressions. Conjunction evaluates to a Boolean vector.
 
 The immutable semantic nodes are Constant, Label, Feature, Negate, Binary,
-And, Conditional, Vector, Element, Index, Sum, and Comprehension. Binary operations export
+And, Conditional, Vector, Element, Index, Sum, Comprehension, and Recurrence. Binary operations export
 individual semantic names such as `add` and `less_equal`.
 
 `at(vector,index)` selects one element using a non-negative integer or a bound
@@ -59,6 +59,38 @@ statements, arbitrary iterables, or Python evaluation are accepted. The interpre
 only declared node types. Feature and vector indices are bounds checked.
 Conditional branches evaluate only on the observations taking that branch.
 External strings always pass through Lark before execution.
+
+### Sequential Recurrence
+
+`recurrence(lags,offset,design,transition,shock,covariance)` is a root expression
+for a univariate linear filter. Its inputs are a vector of distinct lag features
+(newest first), a numeric offset, and fixed numeric vectors and matrices.
+The first row initializes the history from oldest to newest. Each subsequent
+row supplies one new observation and must overlap the preceding window.
+Execution starts afresh on each call.
+
+The state starts at zero. For observation `y`, state `a`, covariance `P`,
+design `z`, transition `T`, and shock loading `r`, the interpreter computes:
+
+```text
+v = P z
+gain = v / (z' v)
+error = y - (offset + z' a)
+a = T (a + gain * error)
+P = T (P - gain v') T' + r r'
+prediction = offset + z' a
+```
+
+The covariance is scaled by the innovation variance. The description includes
+the initial covariance, not training observations, predictions, or a fitted
+state path. For example, this scalar random walk predicts the latest value:
+
+```python
+from mnplib.models.language import execute
+
+rule = "recurrence([x0],0,[1],[[1]],[1],[[1]])"
+assert execute(rule, [[3], [4], [2]]).tolist() == [3, 4, 2]
+```
 
 ### Bounded Iteration
 
@@ -302,22 +334,22 @@ length and potentially surfeit and model ranking.
   classification is unsupported.
 - Finite-window autoregression, moving averages, and exponential smoothing:
   affine arithmetic over lag columns.
+- Nonseasonal ARIMA: finite lag arithmetic for `q=0`, or an innovations
+  recurrence for `q>0`. Use `execute(description.ast, search.X_supervised_)`
+  for aligned one-step predictions and `search.forecast(steps)` for the future.
 
 AutoML StandardScaler preprocessing is represented by feature expressions
 `(xj-mean)/scale`, not by a text prefix. Original column indices remain
 available after subset selection.
 
-ARIMA and structural state-space model serialization are **not supported by
-schema version 4**. These require stateful filter/forecast semantics, including
-initialization and observation updates. Their searchers produce an
-`unsupported_model_description` diagnostic and do not create scored candidates.
-A search containing only those families raises a clear error. A mixed search
-continues with supported families. Tree ensembles, multiclass polynomial SVC,
+Structural state-space models, tree ensembles, multiclass polynomial SVC,
 RBF SVMs, sigmoid SVMs, and callable kernels are unsupported.
 
 ## Semantic JSON
 
-`description.to_dict()` returns JSON-compatible data:
+`description.to_dict()` returns JSON-compatible data. Row expressions use
+version 4. A sequential root uses version 5 and type `recurrence`, with fields
+`lags`, `offset`, `design`, `transition`, `shock`, and `covariance`.
 
 ```json
 {

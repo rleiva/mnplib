@@ -7,9 +7,11 @@ from .description import ModelDescription
 
 def _fitted_subset(model, feature_indices):
     """Extract effective inputs from fitted prediction parameters, not hints."""
-    from ..timeseries.models import FixedLinearForecaster
+    from ..timeseries.models import FixedLinearForecaster, StatsmodelsForecastModel
 
-    if isinstance(model, FixedLinearForecaster):
+    if isinstance(model, StatsmodelsForecastModel):
+        local_indices = model.selected_feature_indices_
+    elif isinstance(model, FixedLinearForecaster):
         local_indices = np.flatnonzero(model.weights_ != 0)
     else:
         from .sklearn import _find_serializer

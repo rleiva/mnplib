@@ -5,7 +5,7 @@ import numpy as np
 
 from .nodes import (
     ModelNode, Constant, Label, Feature, Negate, Binary, And, Conditional,
-    Vector, Element, Index, Sum, Comprehension,
+    Vector, Element, Index, Sum, Comprehension, Recurrence,
 )
 from .normalize import normalize
 from .parse import parse
@@ -17,16 +17,58 @@ _OPERATIONS = {
 }
 
 
+def _recurrence(node, X):
+    """Filter chronological observations and emit the next conditional mean."""
+    columns = [lag.index for lag in node.lags.items]
+    if max(columns) >= X.shape[1]:
+        raise ValueError("Recurrence lag index is out of bounds.")
+    if not len(X):
+        return np.empty(0)
+    lags = np.asarray(X[:, columns], dtype=float)
+    if not np.array_equal(lags[1:, 1:], lags[:-1, :-1]):
+        raise ValueError("Recurrence inputs must be consecutive, overlapping lag windows.")
+
+    def vector(item):
+        return np.array([x.value for x in item.items])
+
+    design = vector(node.design)
+    transition = np.array([vector(row) for row in node.transition.items])
+    covariance = np.array([vector(row) for row in node.covariance.items])
+    shock = vector(node.shock)
+    noise = np.outer(shock, shock)
+    state = np.zeros_like(design)
+    offset = node.offset.value
+
+    # Warm up on the first window, then assimilate only the newest observation.
+    history = np.concatenate((lags[0, :0:-1], lags[:, 0]))
+    predictions = np.empty(len(history))
+    for i, observation in enumerate(history):
+        projected = covariance @ design
+        variance = design @ projected
+        if not np.isfinite(variance) or variance <= 0:
+            raise ValueError("Recurrence innovation variance must be positive and finite.")
+        gain = projected / variance
+        error = observation - (offset + design @ state)
+        state = transition @ (state + gain * error)
+        posterior = covariance - np.outer(gain, projected)
+        covariance = transition @ posterior @ transition.T + noise
+        predictions[i] = offset + design @ state
+    return predictions[len(columns) - 1:]
+
+
 def execute(description, X):
     """Predict from an AST or grammar-validated text using quantized parameters.
 
     Rows of X are observations; feature indices refer to its original columns.
     Conditional branches are evaluated only on rows that take that branch.
+    Recurrences consume consecutive lag windows in chronological order.
     """
     node = parse(description) if isinstance(description, str) else normalize(description)
     X = np.asarray(X)
     if X.ndim != 2:
         raise ValueError("X must be a two-dimensional feature matrix.")
+    if type(node) is Recurrence:
+        return _recurrence(node, X)
 
     def visit(item, rows, indices):
         kind = type(item)

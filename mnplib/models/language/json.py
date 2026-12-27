@@ -1,8 +1,10 @@
 """Version-independent semantic node encoding with explicit type validation."""
 
+from dataclasses import fields
+
 from .nodes import (
     Constant, Label, Feature, Negate, Binary, And, Conditional,
-    Vector, Element, Index, Sum, Comprehension,
+    Vector, Element, Index, Sum, Comprehension, Recurrence,
 )
 from .normalize import normalize
 
@@ -18,6 +20,10 @@ def node_to_dict(node):
 
 def _node_to_dict(node):
     kind = type(node)
+    if kind is Recurrence:
+        return {"type": "recurrence", **{
+            field.name: _node_to_dict(getattr(node, field.name)) for field in fields(node)
+        }}
     if kind is Constant:
         return {"type": "constant", "value": node.value}
     if kind is Label:
@@ -58,7 +64,9 @@ def _node_from_dict(data):
         raise ValueError("A semantic node must be a dictionary.")
     kind = data.get("type")
     try:
-        if kind in ("constant", "label"):
+        if kind == "recurrence":
+            node = Recurrence(*(_node_from_dict(data[field.name]) for field in fields(Recurrence)))
+        elif kind in ("constant", "label"):
             node = (Constant if kind == "constant" else Label)(data["value"])
         elif kind == "feature":
             node = Feature(data["index"], data.get("name"))

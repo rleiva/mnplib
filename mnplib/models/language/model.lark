@@ -1,4 +1,5 @@
 ?start: expr
+      | "recurrence" "(" vector "," expr "," vector "," vector "," vector "," vector ")" -> recurrence
 ?expr: conjunction
      | conjunction "if" conjunction "else" expr -> conditional
 ?conjunction: comparison

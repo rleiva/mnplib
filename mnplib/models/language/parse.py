@@ -8,7 +8,7 @@ from lark.exceptions import VisitError
 
 from .nodes import (
     Constant, Label, Feature, Negate, Binary, And, Conditional,
-    Vector, Element, Index, Sum, Comprehension,
+    Vector, Element, Index, Sum, Comprehension, Recurrence,
 )
 from .normalize import normalize
 
@@ -20,6 +20,9 @@ def _grammar():
 
 
 class _Build(Transformer):
+    def recurrence(self, values):
+        return Recurrence(*values)
+
     def number(self, values):
         return Constant(float(values[0]))
 

@@ -8,6 +8,7 @@ ordinary Python ``repr`` of a fitted estimator.
 
 from __future__ import annotations
 
+from math import comb
 import numpy as np
 
 from sklearn.base import BaseEstimator, RegressorMixin
@@ -62,31 +63,41 @@ class FixedLinearForecaster(BaseEstimator, RegressorMixin):
 
 
 class StatsmodelsForecastModel:
-    """Forecasting facade around a fitted statsmodels result object."""
+    """Univariate ARIMA forecaster with native, full-precision predictions."""
 
-    def __init__(
-        self,
-        result,
-        *,
-        name: str,
-        family: str,
-        training_predictions,
-    ):
+    family = "arima"
+
+    def __init__(self, result, *, name: str, constant_lags):
         self.result_ = result
         self.name = str(name)
-        self.family = str(family)
-        self.training_predictions_ = np.asarray(training_predictions, dtype=float).ravel()
-        self.n_features_in_ = 1
-        self.is_fitted_ = True
+        self.order = tuple(result.model.order)
+        p, d, q = self.order
+        self.n_features_in_ = len(constant_lags) if q else p + d
+        self.feature_names_in_ = np.asarray(
+            [f"y_lag_{i + 1}" for i in range(self.n_features_in_)], dtype=object
+        )
+        self.offset_ = float(result.filter_results.obs_intercept[0, 0])
+        if q:
+            self.selected_feature_indices_ = np.flatnonzero(~np.asarray(constant_lags, dtype=bool))
+        else:
+            # Expand (1 - phi(B)) (1 - B)^d in the original target coordinates.
+            difference = [(-1)**i * comb(d, i) for i in range(d + 1)]
+            self.weights_ = -np.convolve(np.r_[1., -result.arparams], difference)[1:]
+            self.intercept_ = self.offset_ * (1 - np.sum(result.arparams))
+            self.selected_feature_indices_ = np.flatnonzero(self.weights_)
 
     def predict(self, X):
-        X_checked = check_array(X, dtype=float, ensure_2d=True)
-        n_rows = X_checked.shape[0]
-        if n_rows > self.training_predictions_.shape[0]:
-            raise ValueError(
-                "predict requires no more rows than the fitted one-step prediction path."
-            )
-        return self.training_predictions_[:n_rows].copy()
+        """Predict from lag rows, reinitializing the filter on each input series."""
+        X = check_array(X, dtype=float, ensure_min_features=0)
+        if X.shape[1] != self.n_features_in_:
+            raise ValueError(f"Expected {self.n_features_in_} target lags.")
+        if not self.order[2]:
+            return X @ self.weights_ + self.intercept_
+        if not np.array_equal(X[1:, 1:], X[:-1, :-1]):
+            raise ValueError("ARIMA requires consecutive, overlapping lag windows.")
+        history = np.concatenate((X[0, :0:-1], X[:, 0]))
+        filtered = self.result_.apply(history, refit=False)
+        return np.asarray(filtered.predict(start=self.n_features_in_, end=len(history)))
 
     def score(self, X, y):
         y_array = np.asarray(y, dtype=float).ravel()

@@ -1,10 +1,10 @@
-"""AST construction for finite-window linear forecasting rules."""
+"""Executable descriptions of lag rules and sequential forecasting filters."""
 
 import numpy as np
 from sklearn.utils.validation import check_is_fitted
 from ..artifacts import ModelArtifacts, _fitted_subset
 from ..description import ModelDescription
-from ..language import Feature
+from ..language import Binary, Constant, Feature, Recurrence, Vector
 from ...utils import _resolve_feature_names
 from .base import resolve_feature_indices
 from .linear import linear_expression
@@ -23,6 +23,47 @@ def fixed_model_description(model, *, feature_names=None, feature_indices=None):
         tuple(indices), tuple(str(name) for name in names),
         {"features_used": subset, "n_terms": int(np.count_nonzero(weights))},
     )
+
+
+def arima_model_description(model, *, feature_names=None, feature_indices=None):
+    """Encode the finite lag polynomial or the fitted innovations recurrence."""
+    count = model.n_features_in_
+    indices = resolve_feature_indices(feature_indices, n_features=count)
+    if feature_names is None:
+        feature_names = model.feature_names_in_
+    names = _resolve_feature_names(feature_names=feature_names, n_features=count)
+    features = tuple(Feature(index, str(name)) for index, name in zip(indices, names))
+    _, d, q = model.order
+    if not q and d:
+        # Integrated lag weights sum to one. Keep the level exact when rounding
+        # the fitted coefficients by applying them only to differences.
+        first, *others = np.flatnonzero(model.weights_)
+        level = features[first]
+        differences = [Binary("-", level, features[i]) for i in others]
+        change = linear_expression(-model.weights_[others], 0, differences)
+        expression = Binary("+", level, change)
+    elif not q:
+        expression = linear_expression(model.weights_, model.intercept_, features)
+    else:
+        state = model.result_.filter_results
+        variance = state.state_cov[0, 0, 0]
+        if not np.isfinite(variance) or variance <= 0:
+            raise ValueError("ARIMA requires a positive innovation variance.")
+
+        def vector(values):
+            return Vector(tuple(Constant(float(x)) for x in values))
+
+        def matrix(values):
+            return Vector(tuple(vector(row) for row in values))
+
+        # A common covariance scale cancels from the gain. Preserve the diffuse
+        # initialization relative to the fitted innovation variance.
+        expression = Recurrence(
+            Vector(features), Constant(model.offset_), vector(state.design[0, :, 0]),
+            matrix(state.transition[:, :, 0]), vector(state.selection[:, 0, 0]),
+            matrix(state.initial_state_cov / variance),
+        )
+    return ModelDescription("ARIMA", expression, tuple(indices), tuple(map(str, names)))
 
 
 def time_series_model_artifacts(model, X, *, feature_names=None, feature_indices=None):

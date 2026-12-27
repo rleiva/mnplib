@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 import math
 
-from .language import ModelNode, normalize, render, node_to_dict, node_from_dict
+from .language import ModelNode, Recurrence, normalize, render, node_to_dict, node_from_dict
 from .language.normalize import _index
 
 
@@ -72,9 +72,9 @@ class ModelDescription:
         return (type(self).from_dict, (self.to_dict(),))
 
     def to_dict(self):
-        """Export schema version 4 using stable semantic node names."""
+        """Export row expressions as schema 4 and sequential recurrences as schema 5."""
         return {
-            "schema": "mnplib-model", "schema_version": 4,
+            "schema": "mnplib-model", "schema_version": 5 if isinstance(self.ast, Recurrence) else 4,
             "model_type": self.model_type, "ast": node_to_dict(self.ast),
             "canonical": self.canonical,
             "feature_indices": list(self.feature_indices),
@@ -86,9 +86,12 @@ class ModelDescription:
     def from_dict(cls, data):
         """Import the supported semantic schema and validate its canonical text."""
         if (not isinstance(data, dict) or data.get("schema") != "mnplib-model"
-                or type(data.get("schema_version")) is not int or data["schema_version"] != 4):
+                or type(data.get("schema_version")) is not int or data["schema_version"] not in (4, 5)):
             raise ValueError("Unsupported model-description schema or version.")
-        result = cls(data["model_type"], node_from_dict(data["ast"]),
+        ast = node_from_dict(data["ast"])
+        if (data["schema_version"] == 5) != isinstance(ast, Recurrence):
+            raise ValueError("Model-description schema version does not match the expression.")
+        result = cls(data["model_type"], ast,
                      tuple(data.get("feature_indices", ())),
                      tuple(data.get("feature_names", ())), data.get("metadata", {}))
         if "canonical" in data and data["canonical"] != result.canonical:
@@ -100,8 +103,9 @@ def describe_model(model, *, feature_names=None, feature_indices=None):
     """Describe a supported fitted estimator without evaluating predictions."""
     from ..timeseries.models import FixedLinearForecaster, StatsmodelsForecastModel
     if isinstance(model, StatsmodelsForecastModel):
-        raise ValueError("Stateful ARIMA and state-space descriptions are not supported "
-                         "by model-language schema version 4.")
+        from .serializers.time_series import arima_model_description
+        return arima_model_description(model, feature_names=feature_names,
+                                       feature_indices=feature_indices)
     if isinstance(model, FixedLinearForecaster):
         from .serializers.time_series import fixed_model_description
         return fixed_model_description(model, feature_names=feature_names,

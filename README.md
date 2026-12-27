@@ -643,8 +643,7 @@ share a single value. In that case the forecast is that value.
 ```python
 from mnplib.timeseries import TimeSeries
 
-capabilities = TimeSeries.family_capabilities()
-search = TimeSeries(models=list(capabilities)).fit(y)
+search = TimeSeries().fit(y)
 candidate = search.results_dataframe().iloc[-1]["candidate"]
 future = search.forecast(steps=12, candidate=candidate)
 fitted = search.fitted_values(candidate=candidate)
@@ -656,13 +655,42 @@ returns an independent array aligned with the original series, with NaN in the
 initial lag-window positions. These values are in-sample predictions, not
 held-out forecast performance.
 
-`family_capabilities()` returns independent records with external-input support,
-forecast strategy, subset semantics, and executable-description availability.
-Autoregressive, moving-average, and exponential-smoothing candidates use the
-canonical model language. ARIMA and structural state-space descriptions require
-stateful semantics and are not supported by model-language schema version 4.
-Their searchers report `unsupported_model_description` in `diagnostics_`; a
-search containing only these families raises an explicit error.
+`TimeSeries.family_capabilities()` reports external-input support, forecast
+strategy, subset semantics, and executable-description availability.
+Structural state-space models are not supported.
+
+### Nonseasonal ARIMA
+
+`TimeSeries()` searches autoregression, moving averages and exponential
+smoothing. Opt in to ARIMA with `models=["arima"]`, or include it alongside
+the other families to compare all candidates by minimum nescience:
+
+```python
+from statsmodels.datasets import copper
+from mnplib.timeseries import TimeSeries
+
+y = copper.load_pandas().data["WORLDCONSUMPTION"]
+search = TimeSeries(models=[
+    "autoregressive", "moving_average", "exponential_smoothing", "arima"
+]).fit(y)
+print(search.results_dataframe()[["candidate", "nescience", "selected_features"]])
+print(search.forecast(steps=5))
+```
+
+The default ARIMA grid has 12 orders `(p, d, q)` with `d` in `{0, 1}` and
+`p + q <= 2`. Models use a constant when `d=0` and no drift when differenced.
+To limit or expand the grid, pass for example
+`search_options={"arima": {"orders": [(0, 1, 1), (1, 1, 1)], "max_iter": 100}}`.
+The default iteration limit is 50. Inspect `diagnostics_` for excluded orders,
+including non-convergence, insufficient history, or failed prediction checks.
+
+ARIMA uses the target series only. It fits the full history and scores one-step
+predictions after the same initial window as the other families. Forecasts use
+the fitted statsmodels result. With `q=0`, the window must cover `p+d` lags and
+miscoding uses the nonzero lag terms. With `q>0`, prediction errors depend on
+earlier history. Miscoding uses the nonconstant target lags in the window as
+a **diagnostic proxy**, identified by `metadata["subset_semantics"]`. The
+recurrence itself carries information across consecutive windows.
 
 ### Executable Model Descriptions
 
@@ -695,7 +723,8 @@ polynomial SVC are unsupported. AutoML families `polynomial_svc` and
 Candidates whose quantized descriptions fail prediction checks are skipped
 with diagnostics; the three-significant-digit policy remains fixed.
 
-The JSON schema is `mnplib-model`, version `4`. The AST is the authoritative
+The JSON schema is `mnplib-model`, version `4` for row expressions and version
+`5` for sequential recurrences. The AST is the authoritative
 executable description. Model metadata contains compact semantic hints, such as
 distribution, kernel, class count, or activation structure, plus lightweight
 summaries. Metadata never controls execution, canonical text, or metric scores.

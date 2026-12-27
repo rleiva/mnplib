@@ -6,17 +6,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Sequence
+import warnings
 
 import numpy as np
 
 from sklearn.linear_model import LinearRegression
+from sklearn.metrics import r2_score
 
 from mnplib.automl.evaluator import CandidateEvaluator
 from mnplib.automl.searchers.base import ModelFamilySearcher, search_report
+from mnplib.models import ModelArtifacts, describe_model
+from mnplib.models.language import execute
 from mnplib.models.serializers.time_series import time_series_model_artifacts
 
 from .models import (
     FixedLinearForecaster,
+    StatsmodelsForecastModel,
     exponential_smoothing_weights,
     moving_average_weights,
 )
@@ -31,6 +36,7 @@ class TimeSeriesSearchContext:
 
     X: np.ndarray
     y: np.ndarray
+    series: np.ndarray
     feature_names: tuple[str, ...]
     evaluator: CandidateEvaluator
     window_size: int
@@ -168,23 +174,109 @@ class ExponentialSmoothingSearcher(ModelFamilySearcher):
 
 
 class ARIMASearcher(ModelFamilySearcher):
-    """Report that stateful ARIMA descriptions are outside schema version 4."""
+    """Compare nonseasonal orders on the same aligned target as lag-based rules."""
 
     family = "arima"
+    default_orders = tuple(
+        (p, d, q) for d in (0, 1) for p in range(3) for q in range(3 - p)
+    )
 
-    def search(self, context):
-        return search_report(self.family, [], [{
-            "family": self.family,
-            "reason": "unsupported_model_description",
-            "error": f"{self.family} requires a stateful executable description; "
-                     "model-language schema version 4 does not support it.",
-        }])
+    def __init__(self, *, orders=None, max_iter=50):
+        self.orders = self.default_orders if orders is None else orders
+        self.max_iter = max_iter
+
+    def _fit(self, series, order):
+        from statsmodels.tsa.arima.model import ARIMA
+        from statsmodels.tools.sm_exceptions import ConvergenceWarning
+
+        with warnings.catch_warnings():
+            # The optimizer reports convergence separately from starting-value adjustments.
+            warnings.filterwarnings("ignore", category=ConvergenceWarning)
+            warnings.filterwarnings("ignore", message="Non-(stationary|invertible) starting .*")
+            return ARIMA(series, order=order, trend="n" if order[1] else "c").fit(
+                method_kwargs={"maxiter": self.max_iter}
+            )
+
+    def search(self, context: TimeSeriesSearchContext):
+        results, diagnostics = [], []
+        window = context.window_size
+        constant = context.evaluator.nescience.miscoding_.constant_features_[:window]
+        for order in self.orders:
+            p, d, q = order
+            name = f"arima_{p}_{d}_{q}"
+            detail = {"family": self.family, "candidate": name, "order": order}
+            if d > window or (not q and p + d > window):
+                diagnostics.append({**detail, "reason": "insufficient_lag_window"})
+                continue
+            # MA initialization estimates residuals using 2q lags, then needs
+            # another q residuals to construct the first complete window.
+            if len(context.series) - d <= max(p + q + 1, 3 * q) or len(context.y) < 2:
+                diagnostics.append({**detail, "reason": "insufficient_observations"})
+                continue
+            try:
+                fitted = self._fit(context.series, order)
+                optimizer = fitted.mle_retvals
+                iterations = optimizer.get("iterations")
+                if not optimizer.get("converged", False):
+                    diagnostics.append({**detail, "reason": "not_converged",
+                                        "optimizer_iterations": iterations})
+                    continue
+                predictions = np.asarray(fitted.fittedvalues[window:], dtype=float)
+                if not (np.isfinite(fitted.params).all() and np.isfinite(predictions).all()
+                        and np.isfinite(fitted.forecast(1)).all()):
+                    diagnostics.append({**detail, "reason": "nonfinite_fit"})
+                    continue
+            except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
+                diagnostics.append({**detail, "reason": "fit_failed", "error": str(exc)})
+                continue
+
+            model = StatsmodelsForecastModel(fitted, name=name, constant_lags=constant)
+            selected = model.selected_feature_indices_
+            if constant[selected].any():
+                diagnostics.append({**detail, "reason": "constant_lag"})
+                continue
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    description = describe_model(model)
+                    replay = execute(description.ast, context.X)
+            except (ValueError, ArithmeticError) as exc:
+                diagnostics.append({**detail, "reason": "description_failed", "error": str(exc)})
+                continue
+            matches = np.isclose(replay, predictions, rtol=0.02, atol=0.03)
+            if not matches.all():
+                diagnostics.append({**detail, "reason": "description_fidelity_failed",
+                                    "n_mismatched_predictions": int(np.count_nonzero(~matches))})
+                continue
+
+            artifacts = ModelArtifacts(selected.tolist(), predictions, description)
+            result = context.evaluator.evaluate_artifacts(
+                name=name, family=self.family, model=model, artifacts=artifacts,
+                estimator_score=float(r2_score(context.y, predictions)),
+                hyperparameters={"order": order},
+                metadata=candidate_metadata(
+                    context, family=self.family, model_name=name, selected=selected,
+                    extra={"subset_semantics": "diagnostic_proxy" if q else "lag_inputs",
+                           "converged": True, "optimizer_iterations": iterations},
+                ),
+                result_factory=TimeSeriesCandidateResult,
+            )
+            if np.isfinite(result.nescience):
+                results.append(result)
+            else:
+                diagnostics.append({**detail, "reason": "nonfinite_nescience"})
+        return search_report(self.family, results, diagnostics)
 
 
-class StateSpaceSearcher(ARIMASearcher):
+class StateSpaceSearcher(ModelFamilySearcher):
     """Report unsupported structural state-space descriptions."""
 
     family = "state_space"
+
+    def search(self, context):
+        return search_report(self.family, [], [{
+            "family": self.family, "reason": "unsupported_model_description",
+            "error": "Structural state-space descriptions are not supported.",
+        }])
 
 
 def _target_windows(context, windows, family, diagnostics):

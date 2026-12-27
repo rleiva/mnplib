@@ -79,3 +79,19 @@ class Comprehension(ModelNode):
     index: str
     size: int
     expression: ModelNode
+
+
+@dataclass(frozen=True)
+class Recurrence(ModelNode):
+    """Scalar observations of a linear state with one innovation per step.
+
+    Lags are newest first. The state starts at zero with covariance expressed
+    in units of innovation variance. The observation has no additional noise.
+    """
+
+    lags: Vector
+    offset: Constant
+    design: Vector
+    transition: Vector
+    shock: Vector
+    covariance: Vector
