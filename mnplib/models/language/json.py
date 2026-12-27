@@ -1,6 +1,6 @@
 """Version-independent semantic node encoding with explicit type validation."""
 
-from dataclasses import fields
+from dataclasses import MISSING, fields
 
 from .nodes import (
     Constant, Label, Feature, Negate, Binary, And, Conditional,
@@ -23,6 +23,7 @@ def _node_to_dict(node):
     if kind is Recurrence:
         return {"type": "recurrence", **{
             field.name: _node_to_dict(getattr(node, field.name)) for field in fields(node)
+            if getattr(node, field.name) is not None
         }}
     if kind is Constant:
         return {"type": "constant", "value": node.value}
@@ -65,7 +66,10 @@ def _node_from_dict(data):
     kind = data.get("type")
     try:
         if kind == "recurrence":
-            node = Recurrence(*(_node_from_dict(data[field.name]) for field in fields(Recurrence)))
+            node = Recurrence(**{
+                field.name: _node_from_dict(data[field.name]) for field in fields(Recurrence)
+                if field.default is MISSING or field.name in data
+            })
         elif kind in ("constant", "label"):
             node = (Constant if kind == "constant" else Label)(data["value"])
         elif kind == "feature":

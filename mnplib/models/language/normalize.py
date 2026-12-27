@@ -71,13 +71,20 @@ def _recurrence(node):
         return (type(value) is Vector and len(value.items) == size
                 and all(type(x) is Constant for x in value.items))
 
-    if not numeric_vector(design) or not numeric_vector(shock):
+    observation_variance = None
+    if node.observation_variance is not None:
+        observation_variance = _normalize(node.observation_variance, frozenset())
+        if type(observation_variance) is not Constant or observation_variance.value < 0:
+            raise ValueError("Recurrence observation variance must be a non-negative constant.")
+    multiple_shocks = (observation_variance is not None and type(shock) is Vector
+                       and len(shock.items) > 1 and all(numeric_vector(row) for row in shock.items))
+    if not numeric_vector(design) or not (numeric_vector(shock) or multiple_shocks):
         raise ValueError("Recurrence vectors must have matching numeric dimensions.")
     for matrix in (transition, covariance):
         if (type(matrix) is not Vector or len(matrix.items) != size
                 or not all(numeric_vector(row) for row in matrix.items)):
             raise ValueError("Recurrence matrices must be square and match the state dimension.")
-    return Recurrence(lags, offset, design, transition, shock, covariance)
+    return Recurrence(lags, offset, design, transition, shock, covariance, observation_variance)
 
 
 def _normalize(node, scope):

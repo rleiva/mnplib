@@ -33,6 +33,12 @@ def _json_value(value):
     return value
 
 
+def _schema_version(ast):
+    if not isinstance(ast, Recurrence):
+        return 4
+    return 5 if ast.observation_variance is None else 6
+
+
 @dataclass(frozen=True)
 class ModelDescription:
     """An authoritative executable AST with compact semantic hints.
@@ -72,9 +78,9 @@ class ModelDescription:
         return (type(self).from_dict, (self.to_dict(),))
 
     def to_dict(self):
-        """Export row expressions as schema 4 and sequential recurrences as schema 5."""
+        """Export the semantic schema required by the expression."""
         return {
-            "schema": "mnplib-model", "schema_version": 5 if isinstance(self.ast, Recurrence) else 4,
+            "schema": "mnplib-model", "schema_version": _schema_version(self.ast),
             "model_type": self.model_type, "ast": node_to_dict(self.ast),
             "canonical": self.canonical,
             "feature_indices": list(self.feature_indices),
@@ -86,10 +92,10 @@ class ModelDescription:
     def from_dict(cls, data):
         """Import the supported semantic schema and validate its canonical text."""
         if (not isinstance(data, dict) or data.get("schema") != "mnplib-model"
-                or type(data.get("schema_version")) is not int or data["schema_version"] not in (4, 5)):
+                or type(data.get("schema_version")) is not int or data["schema_version"] not in (4, 5, 6)):
             raise ValueError("Unsupported model-description schema or version.")
         ast = node_from_dict(data["ast"])
-        if (data["schema_version"] == 5) != isinstance(ast, Recurrence):
+        if data["schema_version"] != _schema_version(ast):
             raise ValueError("Model-description schema version does not match the expression.")
         result = cls(data["model_type"], ast,
                      tuple(data.get("feature_indices", ())),
@@ -103,8 +109,8 @@ def describe_model(model, *, feature_names=None, feature_indices=None):
     """Describe a supported fitted estimator without evaluating predictions."""
     from ..timeseries.models import FixedLinearForecaster, StatsmodelsForecastModel
     if isinstance(model, StatsmodelsForecastModel):
-        from .serializers.time_series import arima_model_description
-        return arima_model_description(model, feature_names=feature_names,
+        from .serializers.time_series import statsmodels_description
+        return statsmodels_description(model, feature_names=feature_names,
                                        feature_indices=feature_indices)
     if isinstance(model, FixedLinearForecaster):
         from .serializers.time_series import fixed_model_description

@@ -69,27 +69,36 @@ The first row initializes the history from oldest to newest. Each subsequent
 row supplies one new observation and must overlap the preceding window.
 Execution starts afresh on each call.
 
+The optional seventh argument is a non-negative observation variance `H`.
+When present, `shock` can be a vector or a matrix with one row per independent
+state disturbance. Each vector `r` contributes `r r'` to the process covariance
+`W`. Without the seventh argument, `H=0` and there is a single shock.
+
 The state starts at zero. For observation `y`, state `a`, covariance `P`,
-design `z`, transition `T`, and shock loading `r`, the interpreter computes:
+design `z` and transition `T`, the interpreter computes:
 
 ```text
 v = P z
-gain = v / (z' v)
+gain = v / (z' v + H)
 error = y - (offset + z' a)
 a = T (a + gain * error)
-P = T (P - gain v') T' + r r'
+P = T (P - gain v') T' + W
 prediction = offset + z' a
 ```
 
-The covariance is scaled by the innovation variance. The description includes
-the initial covariance, not training observations, predictions, or a fitted
-state path. For example, this scalar random walk predicts the latest value:
+ARIMA normalizes the covariance by the innovation variance. Structural models
+encode measurement variance and shock loadings in the fitted scale. The
+description includes the initial covariance, not training observations,
+predictions, or a fitted state path. For example:
 
 ```python
 from mnplib.models.language import execute
 
 rule = "recurrence([x0],0,[1],[[1]],[1],[[1]])"
 assert execute(rule, [[3], [4], [2]]).tolist() == [3, 4, 2]
+
+level = "recurrence([x0],0,[1],[[1]],[1],[[1]],1)"
+assert execute(level, [[4]]).tolist() == [2]
 ```
 
 ### Bounded Iteration
@@ -337,19 +346,23 @@ length and potentially surfeit and model ranking.
 - Nonseasonal ARIMA: finite lag arithmetic for `q=0`, or an innovations
   recurrence for `q>0`. Use `execute(description.ast, search.X_supervised_)`
   for aligned one-step predictions and `search.forecast(steps)` for the future.
+- Structural state-space: local level, smooth trend, and local linear trend
+  use recurrences with observation noise and one or two state disturbances.
 
 AutoML StandardScaler preprocessing is represented by feature expressions
 `(xj-mean)/scale`, not by a text prefix. Original column indices remain
 available after subset selection.
 
-Structural state-space models, tree ensembles, multiclass polynomial SVC,
+Tree ensembles, multiclass polynomial SVC,
 RBF SVMs, sigmoid SVMs, and callable kernels are unsupported.
 
 ## Semantic JSON
 
 `description.to_dict()` returns JSON-compatible data. Row expressions use
-version 4. A sequential root uses version 5 and type `recurrence`, with fields
-`lags`, `offset`, `design`, `transition`, `shock`, and `covariance`.
+version 4. A sequential root without measurement noise uses version 5 and type
+`recurrence`, with fields `lags`, `offset`, `design`, `transition`, `shock`, and
+`covariance`. Version 6 adds `observation_variance` and permits a matrix of
+shock loadings. The schema version must match the root's fields.
 
 ```json
 {

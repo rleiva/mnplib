@@ -25,7 +25,40 @@ def fixed_model_description(model, *, feature_names=None, feature_indices=None):
     )
 
 
-def arima_model_description(model, *, feature_names=None, feature_indices=None):
+def _filter_expression(model, features):
+    """Describe a time-invariant, zero-initialized univariate filter."""
+    def vector(values):
+        return Vector(tuple(Constant(float(x)) for x in values))
+
+    def matrix(values):
+        return Vector(tuple(vector(row) for row in values))
+
+    state = model.result_.filter_results
+    covariance = state.initial_state_cov
+    selection = state.selection[:, :, 0]
+    observation_variance = None
+    if model.family == "arima":
+        # A common covariance scale cancels from the gain. Preserve the diffuse
+        # initialization relative to the fitted innovation variance.
+        variance = state.state_cov[0, 0, 0]
+        if not np.isfinite(variance) or variance <= 0:
+            raise ValueError("ARIMA requires a positive innovation variance.")
+        covariance = covariance / variance
+        shock = vector(selection[:, 0])
+    else:
+        # Each independent disturbance contributes one row of loadings.
+        variances = np.diag(state.state_cov[:, :, 0])
+        loadings = (selection * np.sqrt(variances)).T
+        shock = vector(loadings[0]) if len(loadings) == 1 else matrix(loadings)
+        observation_variance = Constant(float(state.obs_cov[0, 0, 0]))
+
+    return Recurrence(
+        Vector(features), Constant(model.offset_), vector(state.design[0, :, 0]),
+        matrix(state.transition[:, :, 0]), shock, matrix(covariance), observation_variance,
+    )
+
+
+def statsmodels_description(model, *, feature_names=None, feature_indices=None):
     """Encode the finite lag polynomial or the fitted innovations recurrence."""
     count = model.n_features_in_
     indices = resolve_feature_indices(feature_indices, n_features=count)
@@ -33,8 +66,9 @@ def arima_model_description(model, *, feature_names=None, feature_indices=None):
         feature_names = model.feature_names_in_
     names = _resolve_feature_names(feature_names=feature_names, n_features=count)
     features = tuple(Feature(index, str(name)) for index, name in zip(indices, names))
-    _, d, q = model.order
-    if not q and d:
+    if model.uses_recurrence:
+        expression = _filter_expression(model, features)
+    elif model.order[1]:
         # Integrated lag weights sum to one. Keep the level exact when rounding
         # the fitted coefficients by applying them only to differences.
         first, *others = np.flatnonzero(model.weights_)
@@ -42,28 +76,10 @@ def arima_model_description(model, *, feature_names=None, feature_indices=None):
         differences = [Binary("-", level, features[i]) for i in others]
         change = linear_expression(-model.weights_[others], 0, differences)
         expression = Binary("+", level, change)
-    elif not q:
-        expression = linear_expression(model.weights_, model.intercept_, features)
     else:
-        state = model.result_.filter_results
-        variance = state.state_cov[0, 0, 0]
-        if not np.isfinite(variance) or variance <= 0:
-            raise ValueError("ARIMA requires a positive innovation variance.")
-
-        def vector(values):
-            return Vector(tuple(Constant(float(x)) for x in values))
-
-        def matrix(values):
-            return Vector(tuple(vector(row) for row in values))
-
-        # A common covariance scale cancels from the gain. Preserve the diffuse
-        # initialization relative to the fitted innovation variance.
-        expression = Recurrence(
-            Vector(features), Constant(model.offset_), vector(state.design[0, :, 0]),
-            matrix(state.transition[:, :, 0]), vector(state.selection[:, 0, 0]),
-            matrix(state.initial_state_cov / variance),
-        )
-    return ModelDescription("ARIMA", expression, tuple(indices), tuple(map(str, names)))
+        expression = linear_expression(model.weights_, model.intercept_, features)
+    return ModelDescription(type(model.result_.model).__name__, expression,
+                            tuple(indices), tuple(map(str, names)))
 
 
 def time_series_model_artifacts(model, X, *, feature_names=None, feature_indices=None):

@@ -34,8 +34,13 @@ def _recurrence(node, X):
     design = vector(node.design)
     transition = np.array([vector(row) for row in node.transition.items])
     covariance = np.array([vector(row) for row in node.covariance.items])
-    shock = vector(node.shock)
-    noise = np.outer(shock, shock)
+    if isinstance(node.shock.items[0], Vector):
+        loadings = np.array([vector(row) for row in node.shock.items])
+        noise = loadings.T @ loadings
+    else:
+        shock = vector(node.shock)
+        noise = np.outer(shock, shock)
+    observation_noise = node.observation_variance.value if node.observation_variance is not None else 0.
     state = np.zeros_like(design)
     offset = node.offset.value
 
@@ -44,7 +49,7 @@ def _recurrence(node, X):
     predictions = np.empty(len(history))
     for i, observation in enumerate(history):
         projected = covariance @ design
-        variance = design @ projected
+        variance = design @ projected + observation_noise
         if not np.isfinite(variance) or variance <= 0:
             raise ValueError("Recurrence innovation variance must be positive and finite.")
         gain = projected / variance

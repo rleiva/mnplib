@@ -60,6 +60,8 @@ def _render(node):
 
     if kind is Recurrence:
         parts = (node.lags, node.offset, node.design, node.transition, node.shock, node.covariance)
+        if node.observation_variance is not None:
+            parts += (node.observation_variance,)
         return "recurrence(" + ",".join(_render(x) for x in parts) + ")"
 
     if kind is Label:

@@ -657,7 +657,6 @@ held-out forecast performance.
 
 `TimeSeries.family_capabilities()` reports external-input support, forecast
 strategy, subset semantics, and executable-description availability.
-Structural state-space models are not supported.
 
 ### Nonseasonal ARIMA
 
@@ -692,6 +691,45 @@ earlier history. Miscoding uses the nonconstant target lags in the window as
 a **diagnostic proxy**, identified by `metadata["subset_semantics"]`. The
 recurrence itself carries information across consecutive windows.
 
+### Structural State-Space Models
+
+Opt in with `models=["state_space"]` to compare three univariate structural
+models by minimum nescience. Each estimates measurement noise and its state
+disturbances from the series:
+
+| Structure | State dynamics |
+|---|---|
+| `local_level` | A changing level without a slope. |
+| `smooth_trend` | A changing slope drives the level. |
+| `local_linear_trend` | Both level and slope can change independently. |
+
+```python
+from statsmodels.datasets import copper
+from mnplib.timeseries import TimeSeries
+
+y = copper.load_pandas().data["WORLDCONSUMPTION"]
+search = TimeSeries(models=["state_space"], window_size=3).fit(y)
+print(search.results_dataframe()[["candidate", "nescience", "inaccuracy", "surfeit"]])
+print(search.forecast(steps=5))
+```
+
+The copper series has just 25 observations. A three-lag window keeps the
+empirical distribution used for miscoding from becoming too sparse here.
+It does not truncate the filter's history.
+
+For a mixed search, include `"state_space"` alongside other families in
+`models`. To restrict the structures or adjust the optimizer limit, use
+`search_options={"state_space": {"models": ["local_level", "smooth_trend"], "max_iter": 100}}`.
+The default limit is 50 iterations per structure. The search skips failed,
+non-converged, nonfinite or unfaithful candidates and records the reasons
+in `diagnostics_`.
+
+The models use target history only. Inaccuracy compares one-step predictions
+with observations after the shared lag window. Miscoding uses nonconstant
+target lags as a diagnostic proxy for the filter history. Surfeit uses the
+executable recurrence, including the fitted noise terms. Future forecasts
+use the full-precision statsmodels result.
+
 ### Executable Model Descriptions
 
 ```python
@@ -723,8 +761,9 @@ polynomial SVC are unsupported. AutoML families `polynomial_svc` and
 Candidates whose quantized descriptions fail prediction checks are skipped
 with diagnostics; the three-significant-digit policy remains fixed.
 
-The JSON schema is `mnplib-model`, version `4` for row expressions and version
-`5` for sequential recurrences. The AST is the authoritative
+The JSON schema is `mnplib-model`: version `4` for row expressions, `5` for
+single-shock recurrences without measurement noise, and `6` for recurrences
+with explicit observation variance. The AST is the authoritative
 executable description. Model metadata contains compact semantic hints, such as
 distribution, kernel, class count, or activation structure, plus lightweight
 summaries. Metadata never controls execution, canonical text, or metric scores.

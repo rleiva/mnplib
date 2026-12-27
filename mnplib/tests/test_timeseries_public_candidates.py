@@ -10,6 +10,7 @@ def test_capabilities_are_public_and_independent():
     assert capabilities['autoregressive']['supports_exogenous']
     assert capabilities['arima']['subset_semantics'] == 'diagnostic_proxy'
     assert capabilities['arima']['executable_description']
+    assert capabilities['state_space'] == capabilities['arima']
     assert capabilities['moving_average']['subset_semantics'] == 'lag_inputs'
     capabilities['arima']['subset_semantics'] = 'changed'
     assert TimeSeries.family_capabilities()['arima']['subset_semantics'] == 'diagnostic_proxy'
@@ -18,10 +19,6 @@ def test_capabilities_are_public_and_independent():
 @pytest.mark.parametrize('family', list(TimeSeries.family_capabilities()))
 def test_named_candidate_forecasts_and_fitted_values_do_not_change_best(family):
     y = np.sin(np.arange(100) / 5) + np.arange(100) / 100
-    if family == 'state_space':
-        with pytest.raises(ValueError, match='not supported'):
-            TimeSeries(window_size=3, models=[family]).fit(y)
-        return
     ts = TimeSeries(window_size=3, models=[family]).fit(y)
     best = ts.best_result_
     for result in ts.candidate_results_:
@@ -33,7 +30,7 @@ def test_named_candidate_forecasts_and_fitted_values_do_not_change_best(family):
         forecast = ts.forecast(4, candidate=result.name)
         assert forecast.shape == (4,)
         assert np.isfinite(forecast).all()
-        if family == 'arima':
+        if family in {'arima', 'state_space'}:
             np.testing.assert_allclose(forecast, result.model.forecast(4))
             assert isinstance(result.metadata['converged'], bool)
         else:
@@ -62,8 +59,8 @@ def test_unfitted_candidate_methods():
         ts.fitted_values()
 
 
-def test_unavailable_stateful_family_has_a_structured_diagnostic():
-    y = np.random.default_rng(0).normal(size=100).cumsum()
-    ts = TimeSeries(window_size=3, models=["state_space", "moving_average"]).fit(y)
-    assert ts.diagnostics_[0]["reason"] == "unsupported_model_description"
+def test_short_structural_history_does_not_block_other_families():
+    ts = TimeSeries(window_size=1, models=["state_space", "moving_average"]).fit(np.ones(3))
+    assert ts.model_name_ == "moving_average_1"
+    assert ts.diagnostics_[0]["reason"] == "insufficient_observations"
     assert ts.diagnostics_[0]["family"] == "state_space"

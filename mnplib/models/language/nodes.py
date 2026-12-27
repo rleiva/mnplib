@@ -83,10 +83,10 @@ class Comprehension(ModelNode):
 
 @dataclass(frozen=True)
 class Recurrence(ModelNode):
-    """Scalar observations of a linear state with one innovation per step.
+    """Scalar observations of a linear state driven by independent shocks.
 
-    Lags are newest first. The state starts at zero with covariance expressed
-    in units of innovation variance. The observation has no additional noise.
+    Lags are newest first. The state starts at zero. Each shock vector loads
+    one unit-variance disturbance onto the state. Observation noise is optional.
     """
 
     lags: Vector
@@ -95,3 +95,4 @@ class Recurrence(ModelNode):
     transition: Vector
     shock: Vector
     covariance: Vector
+    observation_variance: Constant | None = None

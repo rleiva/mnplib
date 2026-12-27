@@ -63,24 +63,26 @@ class FixedLinearForecaster(BaseEstimator, RegressorMixin):
 
 
 class StatsmodelsForecastModel:
-    """Univariate ARIMA forecaster with native, full-precision predictions."""
-
-    family = "arima"
+    """Univariate ARIMA or structural forecaster with native predictions."""
 
     def __init__(self, result, *, name: str, constant_lags):
+        from statsmodels.tsa.statespace.structural import UnobservedComponents
+
         self.result_ = result
         self.name = str(name)
-        self.order = tuple(result.model.order)
-        p, d, q = self.order
-        self.n_features_in_ = len(constant_lags) if q else p + d
+        self.family = "state_space" if isinstance(result.model, UnobservedComponents) else "arima"
+        self.order = tuple(result.model.order) if self.family == "arima" else None
+        self.uses_recurrence = self.order is None or self.order[2] > 0
+        self.n_features_in_ = len(constant_lags) if self.uses_recurrence else sum(self.order[:2])
         self.feature_names_in_ = np.asarray(
             [f"y_lag_{i + 1}" for i in range(self.n_features_in_)], dtype=object
         )
         self.offset_ = float(result.filter_results.obs_intercept[0, 0])
-        if q:
+        if self.uses_recurrence:
             self.selected_feature_indices_ = np.flatnonzero(~np.asarray(constant_lags, dtype=bool))
         else:
             # Expand (1 - phi(B)) (1 - B)^d in the original target coordinates.
+            d = self.order[1]
             difference = [(-1)**i * comb(d, i) for i in range(d + 1)]
             self.weights_ = -np.convolve(np.r_[1., -result.arparams], difference)[1:]
             self.intercept_ = self.offset_ * (1 - np.sum(result.arparams))
@@ -91,10 +93,10 @@ class StatsmodelsForecastModel:
         X = check_array(X, dtype=float, ensure_min_features=0)
         if X.shape[1] != self.n_features_in_:
             raise ValueError(f"Expected {self.n_features_in_} target lags.")
-        if not self.order[2]:
+        if not self.uses_recurrence:
             return X @ self.weights_ + self.intercept_
         if not np.array_equal(X[1:, 1:], X[:-1, :-1]):
-            raise ValueError("ARIMA requires consecutive, overlapping lag windows.")
+            raise ValueError("Filtering requires consecutive, overlapping lag windows.")
         history = np.concatenate((X[0, :0:-1], X[:, 0]))
         filtered = self.result_.apply(history, refit=False)
         return np.asarray(filtered.predict(start=self.n_features_in_, end=len(history)))

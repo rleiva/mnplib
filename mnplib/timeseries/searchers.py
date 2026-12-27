@@ -173,48 +173,26 @@ class ExponentialSmoothingSearcher(ModelFamilySearcher):
         return search_report(self.family, results, diagnostics)
 
 
-class ARIMASearcher(ModelFamilySearcher):
-    """Compare nonseasonal orders on the same aligned target as lag-based rules."""
-
-    family = "arima"
-    default_orders = tuple(
-        (p, d, q) for d in (0, 1) for p in range(3) for q in range(3 - p)
-    )
-
-    def __init__(self, *, orders=None, max_iter=50):
-        self.orders = self.default_orders if orders is None else orders
-        self.max_iter = max_iter
-
-    def _fit(self, series, order):
-        from statsmodels.tsa.arima.model import ARIMA
-        from statsmodels.tools.sm_exceptions import ConvergenceWarning
-
-        with warnings.catch_warnings():
-            # The optimizer reports convergence separately from starting-value adjustments.
-            warnings.filterwarnings("ignore", category=ConvergenceWarning)
-            warnings.filterwarnings("ignore", message="Non-(stationary|invertible) starting .*")
-            return ARIMA(series, order=order, trend="n" if order[1] else "c").fit(
-                method_kwargs={"maxiter": self.max_iter}
-            )
+class _StatsmodelsSearcher(ModelFamilySearcher):
+    """Evaluate native one-step predictions after the shared lag warm-up."""
 
     def search(self, context: TimeSeriesSearchContext):
+        from statsmodels.tools.sm_exceptions import ConvergenceWarning
+
         results, diagnostics = [], []
         window = context.window_size
         constant = context.evaluator.nescience.miscoding_.constant_features_[:window]
-        for order in self.orders:
-            p, d, q = order
-            name = f"arima_{p}_{d}_{q}"
-            detail = {"family": self.family, "candidate": name, "order": order}
-            if d > window or (not q and p + d > window):
-                diagnostics.append({**detail, "reason": "insufficient_lag_window"})
-                continue
-            # MA initialization estimates residuals using 2q lags, then needs
-            # another q residuals to construct the first complete window.
-            if len(context.series) - d <= max(p + q + 1, 3 * q) or len(context.y) < 2:
-                diagnostics.append({**detail, "reason": "insufficient_observations"})
+        for name, parameters, reason in self._candidates(context):
+            detail = {"family": self.family, "candidate": name, **parameters}
+            if reason or len(context.y) < 2:
+                diagnostics.append({**detail, "reason": reason or "insufficient_observations"})
                 continue
             try:
-                fitted = self._fit(context.series, order)
+                with warnings.catch_warnings():
+                    # Record optimizer failures per candidate rather than emitting a warning.
+                    warnings.filterwarnings("ignore", category=ConvergenceWarning)
+                    warnings.filterwarnings("ignore", message="Non-(stationary|invertible) starting .*")
+                    fitted = self._fit(context.series, **parameters)
                 optimizer = fitted.mle_retvals
                 iterations = optimizer.get("iterations")
                 if not optimizer.get("converged", False):
@@ -252,10 +230,10 @@ class ARIMASearcher(ModelFamilySearcher):
             result = context.evaluator.evaluate_artifacts(
                 name=name, family=self.family, model=model, artifacts=artifacts,
                 estimator_score=float(r2_score(context.y, predictions)),
-                hyperparameters={"order": order},
+                hyperparameters=parameters,
                 metadata=candidate_metadata(
                     context, family=self.family, model_name=name, selected=selected,
-                    extra={"subset_semantics": "diagnostic_proxy" if q else "lag_inputs",
+                    extra={"subset_semantics": "diagnostic_proxy" if model.uses_recurrence else "lag_inputs",
                            "converged": True, "optimizer_iterations": iterations},
                 ),
                 result_factory=TimeSeriesCandidateResult,
@@ -267,16 +245,61 @@ class ARIMASearcher(ModelFamilySearcher):
         return search_report(self.family, results, diagnostics)
 
 
-class StateSpaceSearcher(ModelFamilySearcher):
-    """Report unsupported structural state-space descriptions."""
+class ARIMASearcher(_StatsmodelsSearcher):
+    """Compare nonseasonal orders on the same aligned target as lag-based rules."""
+
+    family = "arima"
+    default_orders = tuple(
+        (p, d, q) for d in (0, 1) for p in range(3) for q in range(3 - p)
+    )
+
+    def __init__(self, *, orders=None, max_iter=50):
+        self.orders = self.default_orders if orders is None else orders
+        self.max_iter = max_iter
+
+    def _candidates(self, context):
+        for order in self.orders:
+            p, d, q = order
+            reason = None
+            if d > context.window_size or (not q and p + d > context.window_size):
+                reason = "insufficient_lag_window"
+            # MA initialization estimates residuals using 2q lags, then needs
+            # another q residuals to construct the first complete window.
+            elif len(context.series) - d <= max(p + q + 1, 3 * q):
+                reason = "insufficient_observations"
+            yield f"arima_{p}_{d}_{q}", {"order": order}, reason
+
+    def _fit(self, series, order):
+        from statsmodels.tsa.arima.model import ARIMA
+
+        return ARIMA(series, order=order, trend="n" if order[1] else "c").fit(
+            method_kwargs={"maxiter": self.max_iter}
+        )
+
+
+class StateSpaceSearcher(_StatsmodelsSearcher):
+    """Fit structural levels and trends with independent Gaussian disturbances."""
 
     family = "state_space"
+    structures = ("local_level", "smooth_trend", "local_linear_trend")
 
-    def search(self, context):
-        return search_report(self.family, [], [{
-            "family": self.family, "reason": "unsupported_model_description",
-            "error": "Structural state-space descriptions are not supported.",
-        }])
+    def __init__(self, *, models=None, max_iter=50):
+        self.models = self.structures if models is None else models
+        self.max_iter = max_iter
+
+    def _candidates(self, context):
+        for model in self.models:
+            # Leave more observations after diffuse initialization than fitted variances.
+            states = 1 if model == "local_level" else 2
+            variances = 3 if model == "local_linear_trend" else 2
+            reason = "insufficient_observations" if len(context.series) <= states + variances else None
+            yield f"state_space_{model}", {"model": model}, reason
+
+    def _fit(self, series, model):
+        from statsmodels.tsa.statespace.structural import UnobservedComponents
+
+        estimator = UnobservedComponents(series, level=model.replace("_", " "))
+        return estimator.fit(maxiter=self.max_iter, disp=False)
 
 
 def _target_windows(context, windows, family, diagnostics):

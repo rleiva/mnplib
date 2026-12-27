@@ -366,19 +366,21 @@ def test_candidate_results_include_subset_reliability_diagnostics():
     assert ts.analysis()["resolved_n_bins"] == diagnostics["resolved_n_bins"]
 
 
-def test_structural_state_space_raises_explicit_unsupported_error():
-    model = TimeSeries(window_size=5, models=["state_space"])
-    with pytest.raises(ValueError, match="not supported"):
-        model.fit(make_series(90))
-    assert model.diagnostics_[0]["reason"] == "unsupported_model_description"
+def test_native_families_are_opt_in():
+    model = TimeSeries(window_size=4).fit(make_series())
+    assert set(model.results_dataframe()["family"]) == {
+        "autoregressive", "moving_average", "exponential_smoothing"
+    }
 
 
-def test_unsupported_descriptions_are_reported_and_other_families_remain_available():
-    model = TimeSeries(window_size=4, models=["arima", "state_space", "moving_average"]).fit(make_series())
-    assert set(model.results_dataframe()["family"]) == {"arima", "moving_average"}
-    unavailable = [item["family"] for item in model.diagnostics_
-                   if item["reason"] == "unsupported_model_description"]
-    assert unavailable == ["state_space"]
+def test_native_and_lagged_candidates_compete_by_nescience():
+    families = list(TimeSeries.family_capabilities())
+    model = TimeSeries(window_size=4, models=families).fit(make_series())
+    table = model.results_dataframe()
+    assert set(table["family"]) == set(families)
+    assert table["nescience"].is_monotonic_increasing
+    assert table.loc[0, "candidate"] == model.model_name_
+    assert model.best_nescience_ == table["nescience"].min()
 
 
 def test_fit_warns_and_retains_finite_unreliable_candidate():

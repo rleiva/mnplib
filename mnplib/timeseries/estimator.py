@@ -76,15 +76,17 @@ class TimeSeries(BaseEstimator):
 
     models : sequence of {"autoregressive", "moving_average", "exponential_smoothing", "arima", "state_space"}, optional
         Defaults to autoregression, moving averages and exponential smoothing.
-        Include "arima" to search univariate nonseasonal models. Structural
-        state-space candidates are unavailable.
+        Include "arima" or "state_space" to fit nonseasonal ARIMA models or
+        structural levels and trends using the target history only.
 
     search_options : mapping, optional
         Per-family search settings. Autoregressive accepts ``min_improvement``;
         moving_average accepts ``windows``; exponential_smoothing accepts
-        ``windows`` and ``alphas``; arima accepts ``orders`` and ``max_iter``;
-        ARIMA tests d in {0, 1} and p + q <= 2 by default, with up to 50
-        optimizer iterations per order. Supply triples (p, d, q) to override.
+        ``windows`` and ``alphas``. ARIMA accepts ``orders`` as (p, d, q) triples
+        and tests d in {0, 1} and p + q <= 2 by default. State space accepts
+        ``models`` as a sequence of "local_level", "smooth_trend" and
+        "local_linear_trend", defaulting to all three. Both native families
+        accept ``max_iter``, defaulting to 50 optimizer iterations per candidate.
 
     weight : float, default=0.5
         Miscoding's RMS coefficient in [0, 1]. Mismodel receives 1 - weight.
@@ -102,7 +104,6 @@ class TimeSeries(BaseEstimator):
 
     _VALID_X_TYPES = get_args(XType)
     _VALID_MODELS = get_args(ModelName)
-    _VALID_STATE_SPACE_MODELS = ("local_level", "local_linear_trend")
 
     def __init__(
         self,
@@ -164,14 +165,9 @@ class TimeSeries(BaseEstimator):
         if not valid_results:
             if any(item.get("reason") == "constant_lag" for item in self.diagnostics_):
                 raise ValueError("No eligible forecast candidate: the requested windows contain constant lags.")
-            if self.diagnostics_ and all(
-                item.get("reason") == "unsupported_model_description"
-                for item in self.diagnostics_
-            ):
-                raise ValueError("Structural state-space descriptions are not supported.")
-            if any(item.get("family") == "arima" for item in self.diagnostics_):
+            if self.diagnostics_:
                 reasons = sorted({item["reason"] for item in self.diagnostics_})
-                raise ValueError("No eligible forecast candidate after ARIMA search: "
+                raise ValueError("No eligible forecast candidate: "
                                  + ", ".join(reasons) + ". See diagnostics_.")
             raise ValueError(
                 "No time-series candidate with finite nescience could be evaluated."
@@ -199,8 +195,8 @@ class TimeSeries(BaseEstimator):
     def family_capabilities(cls) -> dict[str, dict[str, object]]:
         """Return independent capability records keyed by supported family ID.
 
-        ARIMA orders with moving-average errors use the nonconstant target
-        window as a diagnostic proxy. Orders without them report actual lags.
+        Structural models and ARIMA orders with moving-average errors use the
+        nonconstant target window as a diagnostic proxy. Other orders report actual lags.
         """
         return {
             family: {
@@ -208,7 +204,7 @@ class TimeSeries(BaseEstimator):
                 "uses_future_exogenous": family == "autoregressive",
                 "subset_semantics": "diagnostic_proxy" if family in {"arima", "state_space"} else "lag_inputs",
                 "forecast_strategy": "native" if family in {"arima", "state_space"} else "recursive",
-                "executable_description": family != "state_space",
+                "executable_description": True,
             }
             for family in cls._VALID_MODELS
         }
@@ -367,7 +363,7 @@ class TimeSeries(BaseEstimator):
         if name == "arima":
             return ARIMASearcher(**self._search_options_["arima"])
         if name == "state_space":
-            return StateSpaceSearcher()
+            return StateSpaceSearcher(**self._search_options_["state_space"])
         raise RuntimeError(f"Validated unsupported model family {name!r}.")
 
     def _fit_searchers(self) -> None:
@@ -537,16 +533,17 @@ class TimeSeries(BaseEstimator):
             )
         state_space_models = self._search_options_["state_space"].get("models")
         if state_space_models is not None:
+            if isinstance(state_space_models, str) or not isinstance(state_space_models, Sequence):
+                raise ValueError("Expected a sequence of state-space model names.")
             if not state_space_models:
                 raise ValueError("At least one state-space model must be configured.")
-            unknown_state_models = (
-                set(map(str, state_space_models))
-                - set(self._VALID_STATE_SPACE_MODELS)
-            )
+            structures = tuple(dict.fromkeys(map(str, state_space_models)))
+            unknown_state_models = set(structures) - set(StateSpaceSearcher.structures)
             if unknown_state_models:
                 raise ValueError(
                     f"Unknown state-space model names {sorted(unknown_state_models)}."
                 )
+            self._search_options_["state_space"]["models"] = structures
         for family in ("arima", "state_space"):
             iterations = self._search_options_[family].get("max_iter", 50)
             if isinstance(iterations, bool) or not isinstance(iterations, (int, np.integer)) or iterations < 1:
