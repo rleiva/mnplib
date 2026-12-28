@@ -45,13 +45,16 @@ class LinearRegressionPrefixSearcher(ModelFamilySearcher):
                 n_features_in=context.X.shape[1],
                 feature_names=context.feature_names,
             )
-            result = context.evaluator.evaluate(
+            result = context.evaluator.try_evaluate(
+                diagnostics,
                 name=f"linear_regression_prefix_{n_selected_features}",
                 family=self.family,
                 model=model,
                 feature_indices=selected,
                 result_model=public_model,
             )
+            if result is None:
+                continue
             results.append(result)
 
             if result.nescience < best_nescience:

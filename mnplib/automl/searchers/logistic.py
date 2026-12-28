@@ -110,6 +110,7 @@ class LogisticRegressionPrefixSearcher(ModelFamilySearcher):
                         "selected_features" : list(selected),
                     }
                 )
+                continue
 
             public_model = SelectedFeaturesEstimator(
                 model,
@@ -118,7 +119,8 @@ class LogisticRegressionPrefixSearcher(ModelFamilySearcher):
                 feature_names = context.feature_names,
             )
 
-            result = context.evaluator.evaluate(
+            result = context.evaluator.try_evaluate(
+                diagnostics,
                 name            = self._candidate_name(n_selected_features),
                 family          = self.family,
                 model           = model,
@@ -131,6 +133,8 @@ class LogisticRegressionPrefixSearcher(ModelFamilySearcher):
                 },
             )
 
+            if result is None:
+                continue
             results.append(result)
 
         return search_report(self.family, results, diagnostics)

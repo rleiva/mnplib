@@ -73,6 +73,7 @@ class LinearSVCSearcher(ModelFamilySearcher):
                     "reason": "linear_svc_convergence_warning",
                     "C": float(C),
                 })
+                continue
 
             public_model = model
             if selected is not None:
@@ -80,17 +81,18 @@ class LinearSVCSearcher(ModelFamilySearcher):
                     model, selected, n_features_in=context.X.shape[1],
                     feature_names=context.feature_names,
                 )
-            results.append(
-                context.evaluator.evaluate(
-                    name=f"linear_svc_C_{C:.6g}",
-                    family=self.family,
-                    model=model,
-                    feature_indices=selected,
-                    X_adapter=X,
-                    result_model=public_model,
-                    hyperparameters={"C": float(C)},
-                )
+            result = context.evaluator.try_evaluate(
+                diagnostics,
+                name=f"linear_svc_C_{C:.6g}",
+                family=self.family,
+                model=model,
+                feature_indices=selected,
+                X_adapter=X,
+                result_model=public_model,
+                hyperparameters={"C": float(C)},
             )
+            if result is not None:
+                results.append(result)
 
         return search_report(self.family, results, diagnostics)
 
@@ -174,6 +176,7 @@ class LinearSVRSearcher(ModelFamilySearcher):
                         "selected_features": list(selected),
                     }
                 )
+                continue
 
             public_model = SelectedFeaturesEstimator(
                 model,
@@ -182,20 +185,21 @@ class LinearSVRSearcher(ModelFamilySearcher):
                 feature_names=context.feature_names,
             )
 
-            results.append(
-                context.evaluator.evaluate(
-                    name=f"linear_svr_prefix_{n_selected_features}",
-                    family=self.family,
-                    model=model,
-                    feature_indices=selected,
-                    result_model=public_model,
-                    hyperparameters={
-                        "C": self.C,
-                        "epsilon": self.epsilon,
-                        "max_iter": self.max_iter,
-                        "tol": self.tol,
-                    },
-                )
+            result = context.evaluator.try_evaluate(
+                diagnostics,
+                name=f"linear_svr_prefix_{n_selected_features}",
+                family=self.family,
+                model=model,
+                feature_indices=selected,
+                result_model=public_model,
+                hyperparameters={
+                    "C": self.C,
+                    "epsilon": self.epsilon,
+                    "max_iter": self.max_iter,
+                    "tol": self.tol,
+                },
             )
+            if result is not None:
+                results.append(result)
 
         return search_report(self.family, results, diagnostics)

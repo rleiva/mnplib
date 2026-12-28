@@ -7,10 +7,11 @@ from sklearn.utils.validation import check_is_fitted
 
 from .._types import XType
 from ..miscoding import Miscoding, RankingCriterion
+from ..utils import _FittedStateMixin
 from .lagged import LaggedRepresentationBuilder, WindowSize
 
 
-class TimeSeriesAnalysis(BaseEstimator):
+class TimeSeriesAnalysis(_FittedStateMixin, BaseEstimator):
     """Analyze a numeric series without fitting forecasting models.
 
     Parameters
@@ -45,9 +46,7 @@ class TimeSeriesAnalysis(BaseEstimator):
         identify exogenous variables. No forecasting search or model fit occurs.    
         """
 
-        for name in list(vars(self)):
-            if name.endswith("_"):
-                delattr(self, name)
+        self._reset_fit()
 
         builder = LaggedRepresentationBuilder(window_size=self.max_lag)
         representation, exogenous, names = builder.build(y, X)
@@ -65,9 +64,6 @@ class TimeSeriesAnalysis(BaseEstimator):
         self.miscoding_ = metric
         self.is_fitted_ = True
         return self
-
-    def __sklearn_is_fitted__(self):
-        return getattr(self, "is_fitted_", False)
 
     def lag_analysis(self) -> pd.DataFrame:
         """Return auto/cross-miscoding in feature order with reliability fields.

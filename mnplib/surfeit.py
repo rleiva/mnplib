@@ -25,6 +25,7 @@ from sklearn.utils.validation import check_is_fitted
 from ._types import YType
 from .models.inputs import model_structure
 from .utils import (
+    _FittedStateMixin,
     _resolve_feature_names,
     _resolve_y_isnumeric,
     _validate_vector,
@@ -37,7 +38,7 @@ _ZLIB_LEVEL = 9
 _ZLIB_OVERHEAD_BYTES = 6
 
 
-class Surfeit(BaseEstimator):
+class Surfeit(_FittedStateMixin, BaseEstimator):
     """
     Compute the surfeit of a model description or fitted estimator.
 
@@ -103,10 +104,11 @@ class Surfeit(BaseEstimator):
             Fitted estimator.
         """
         y                      = _validate_vector(y, name="y")
-        self.X_, self.y_       = check_X_y(X, y, dtype=None, ensure_2d=True)
+        self._reset_fit()
+        self.X_, self.y_       = check_X_y(X, y, dtype=None, ensure_2d=True, copy=True)
         self._fit_target(self.y_)
         self.n_features_in_    = self.X_.shape[1]
-        self._model_X_         = X if hasattr(X, "columns") else self.X_
+        self._model_X_         = X.copy() if hasattr(X, "columns") else self.X_
         self.feature_names_in_ = np.fromiter(_resolve_feature_names(X), dtype=object)
 
         return self
@@ -129,10 +131,8 @@ class Surfeit(BaseEstimator):
             Fitted estimator.
         """
         # Remove feature metadata when fitting with only a target vector.
+        self._reset_fit()
         self.X_ = None
-        for name in ("n_features_in_", "feature_names_in_", "_model_X_"):
-            if hasattr(self, name):
-                delattr(self, name)
 
         self._fit_target(y)
 
@@ -323,7 +323,7 @@ class Surfeit(BaseEstimator):
 
     def _fit_target(self, y) -> None:
         """Fit target-dependent attributes."""
-        self.y_            = _validate_vector(y, name="y")
+        self.y_            = _validate_vector(y, name="y").copy()
         self.y_isnumeric_  = _resolve_y_isnumeric(self.y_, y_type=self.y_type)
         self.len_y_        = empirical_distribution_vector(self.y_,
                                                            numeric=self.y_isnumeric_).code_length

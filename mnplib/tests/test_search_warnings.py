@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from sklearn.exceptions import ConvergenceWarning
 
-from mnplib import NescienceClassifier
+from mnplib import NescienceClassifier, NescienceRegressor
 from mnplib.automl.searchers._fit import fit_with_convergence_flag
 from mnplib.automl.searchers.logistic import LogisticRegressionPrefixSearcher
 
@@ -55,17 +55,21 @@ def test_logistic_candidates_are_unregularized_and_refit_without_warnings():
 
 
 @pytest.mark.parametrize("family,options,reason", [
+    ("logistic_regression", {"max_iter": 1}, "logistic_convergence_warning"),
+    ("linear_svr", {"max_iter": 1, "tol": 1e-12}, "linear_svr_convergence_warning"),
     ("mlp", {"max_iter": 1, "max_candidates": 1}, "mlp_convergence_warning"),
     ("linear_svc", {"max_iter": 1, "tol": 1e-12}, "linear_svc_convergence_warning"),
 ])
 def test_search_reports_nonconverged_candidate_fits(family, options, reason):
     X = np.tile([[0., 0.], [0., 1.], [1., 0.], [1., 1.]], (25, 1))
     y = X[:, 0].astype(int)
-    model = NescienceClassifier(
+    estimator = NescienceRegressor if family == "linear_svr" else NescienceClassifier
+    model = estimator(
         models=[family], random_state=42, search_options={family: options},
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        model.fit(X, y)
-    assert model.results_
+        with pytest.raises(ValueError, match=reason):
+            model.fit(X, y)
+    assert not model.results_
     assert any(item["reason"] == reason for item in model.diagnostics_)

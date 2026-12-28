@@ -56,7 +56,11 @@ def model_artifacts(metric, model, *, X=None, feature_names=None,
         if np.array_equal(source, getattr(model, "X_supervised_", None)):
             return model.best_artifacts_
         raise ValueError("Forecasting metrics require the fitted lagged evaluation representation.")
-    return ModelArtifacts(subset, np.asarray(model.predict(source)), description)
+    artifacts = ModelArtifacts(subset, np.asarray(model.predict(source)), description)
+    artifacts.check_fidelity(
+        source, classification=hasattr(model, "classes_"), local_inputs=feature_indices is not None,
+    )
+    return artifacts
 
 
 def model_structure(metric, model, *, X=None, feature_names=None, feature_indices=None):

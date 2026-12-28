@@ -3,6 +3,19 @@
 from dataclasses import dataclass
 import numpy as np
 from .description import ModelDescription
+from .language import Feature, execute
+from .language.transform import substitute_features
+
+
+class DescriptionFidelityError(ValueError):
+    """Canonical predictions disagree with the fitted model on evaluation rows."""
+
+    def __init__(self, count):
+        self.count = count
+        super().__init__(
+            f"Canonical predictions exceed the model-description fidelity tolerance "
+            f"on {count} observations."
+        )
 
 
 def _fitted_subset(model, feature_indices):
@@ -34,6 +47,28 @@ class ModelArtifacts:
     @property
     def model_type(self):
         return self.description.model_type
+
+    def check_fidelity(self, X, *, classification, local_inputs=False):
+        """Verify the final expression, including any fitted preprocessing."""
+        ast = self.description.ast
+        if local_inputs:
+            ast = substitute_features(ast, {
+                original: Feature(local)
+                for local, original in enumerate(self.description.feature_indices)
+            })
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            replay = execute(ast, X)
+            if replay.shape != self.predictions.shape:
+                raise DescriptionFidelityError(len(self.predictions))
+            if classification:
+                matches = replay == self.predictions
+            else:
+                replay = np.asarray(replay, dtype=float)
+                matches = np.isfinite(replay) & np.isclose(
+                    replay, self.predictions, rtol=0.02, atol=0.03,
+                )
+        if not np.all(matches):
+            raise DescriptionFidelityError(int(np.count_nonzero(~matches)))
 
     def to_nescience_kwargs(self):
         return {"subset": self.subset, "predictions": self.predictions,

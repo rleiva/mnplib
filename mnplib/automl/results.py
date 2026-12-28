@@ -5,11 +5,25 @@ Structured results produced by AutoML model-family searchers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any
 
 import pandas as pd
 from mnplib.mismodel import mismodel
 from mnplib.miscoding import miscoding
+
+
+def best_candidate(results, diagnostics):
+    """Choose the first finite minimum, reporting rejected fits if none qualify."""
+    valid = (result for result in results if isfinite(result.nescience))
+    best = min(valid, key=lambda result: result.nescience, default=None)
+    if best is None:
+        message = "No candidate with finite nescience could be evaluated."
+        reasons = sorted({item["reason"] for item in diagnostics if "reason" in item})
+        if reasons:
+            message += " Search diagnostics: " + ", ".join(reasons) + ". See diagnostics_."
+        raise ValueError(message)
+    return best
 
 
 def candidate_result_row(result, feature_names=None):

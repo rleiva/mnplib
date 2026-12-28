@@ -5,15 +5,18 @@ Small fitted-estimator wrappers used by feature-prefix searchers.
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import partial
 
 import numpy as np
+import pandas as pd
 
 from sklearn.compose import ColumnTransformer
 from sklearn.metrics import accuracy_score, r2_score
 from sklearn.pipeline import Pipeline
-from sklearn.utils import check_array
+from sklearn.preprocessing import FunctionTransformer
+from sklearn.utils.validation import validate_data
 
-from ..utils import _resolve_feature_names
+from ..utils import _check_feature_matrix, _resolve_feature_names
 
 
 class SelectedFeaturesEstimator:
@@ -45,7 +48,7 @@ class SelectedFeaturesEstimator:
             self.n_outputs_ = estimator.n_outputs_
 
     def _select(self, X):
-        X_checked = check_array(X, dtype=None, ensure_2d=True)
+        X_checked = _check_feature_matrix(X, self.n_features_in_, self.feature_names_in_)
         X_selected = X_checked[:, self.selected_features]
 
         if self.transformer is not None:
@@ -80,7 +83,7 @@ class SelectedFeaturesEstimator:
         return r2_score(y, predictions)
 
 
-def export_sklearn_model(model, *, as_pipeline: bool = False):
+def export_sklearn_model(model, *, as_pipeline: bool = False, columns=None):
     """Copy a fitted candidate using only scikit-learn prediction components."""
     if not isinstance(as_pipeline, (bool, np.bool_)):
         raise ValueError("as_pipeline must be a boolean.")
@@ -97,8 +100,16 @@ def export_sklearn_model(model, *, as_pipeline: bool = False):
         verbose_feature_names_out=False,
     )
     # Column selection needs only the input schema, not training observations.
-    selector.fit(np.zeros((1, model.n_features_in_)))
-    steps = [("select_features", selector)]
+    schema = np.zeros((1, model.n_features_in_))
+    steps = []
+    if columns is not None:
+        # Validate before selection without coercing unused text columns to numbers.
+        frame = pd.DataFrame(schema, columns=columns)
+        layout = FunctionTransformer().fit(frame)
+        validate = partial(validate_data, layout, reset=False, dtype=None)
+        validator = FunctionTransformer(validate).fit(frame)
+        steps.append(("validate_features", validator))
+    steps.append(("select_features", selector.fit(schema)))
     if wrapped and model.transformer is not None:
         steps.append(("preprocessing", deepcopy(model.transformer)))
     steps.append(("estimator", estimator))

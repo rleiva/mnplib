@@ -1,0 +1,3 @@
+include Contributors.md
+include examples/*.ipynb examples/*.md
+recursive-include mnplib/tests *.py

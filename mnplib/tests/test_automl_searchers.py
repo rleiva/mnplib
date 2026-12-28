@@ -44,7 +44,8 @@ from mnplib.regressor import (
 
 FAST_MLP = {
     "max_candidates": 1,
-    "max_iter": 5,
+    "solver": "lbfgs",
+    "max_iter": 1000,
     "initial_features": 1,
 }
 

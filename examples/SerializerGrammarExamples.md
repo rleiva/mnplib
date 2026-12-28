@@ -51,7 +51,7 @@ iteration index. Nested access selects entries in explicit parameter matrices.
 
 `label(encoded_json_string)` represents a categorical scalar exactly.
 For example, `label("123456")` preserves an integer category, while
-`label("\\"species A\\"")` preserves a string category. Labels are identities,
+`label("\"species A\"")` preserves a string category. Labels are identities,
 not numerical model parameters, and are not rounded.
 
 No arbitrary functions, attributes, imports, assignments, mutation, loop
@@ -233,7 +233,10 @@ dependence into a zero support-vector coordinate. This is a conservative
 structural rule: it does not eliminate cancellations between different terms.
 
 ```python
+import numpy as np
 from sklearn.svm import SVC, SVR
+from mnplib import describe_model
+from mnplib.models.language import execute
 
 X = np.array([[-1., -1.], [-1., 1.], [1., -1.], [1., 1.]])
 y = X[:, 0] * X[:, 1]
@@ -262,8 +265,11 @@ and `coef0=1.0`; neither is configurable. `max_iter=5000` and `tol=1e-3` bound
 the solver. Duplicate C or degree entries do not create duplicate candidates.
 
 ```python
-from mnplib import NescienceRegressor
+import numpy as np
+from mnplib import NescienceRegressor, describe_model
 
+X = np.array([[-1., -1.], [-1., 1.], [1., -1.], [1., 1.]])
+y = X[:, 0] * X[:, 1]
 X_search = np.tile(X, (20, 1))
 y_search = np.tile(y, 20)
 search = NescienceRegressor(
@@ -315,10 +321,13 @@ Parentheses preserve evaluation order and are omitted when precedence permits.
 
 Serialization describes a quantized model, not a bit-identical copy of the
 estimator. Execution from its AST and from its canonical text must agree.
-Tests compare representative regression models with `rtol=0.02, atol=0.03`;
-these are test tolerances, **not a universal error bound**. Cancellation, large
-inputs, and deep networks can amplify rounding. Classification tests require
-exact labels on the tested inputs, but rounding can change decisions near a
+AutoML, forecasting, and the fitted-model methods of Mismodel and Nescience
+check the description on the evaluation data. Regression and forecasting
+require finite predictions within `rtol=0.02, atol=0.03`; classification
+requires exact labels. A failed check raises `ValueError` in the metrics
+and excludes the candidate from search. This is **not a universal error bound**.
+Cancellation, large inputs, and deep networks can amplify rounding.
+Classification decisions can change near a
 tree threshold or class-score boundary. For threshold-equality semantics,
 the left tree branch uses `<=`.
 

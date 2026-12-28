@@ -141,7 +141,10 @@ def test_search_skips_failures_and_respects_iteration_budget(monkeypatch):
 
 
 def test_ineligible_descriptions_are_excluded_from_competition(monkeypatch):
-    monkeypatch.setattr(searchers, "execute", lambda ast, X: np.zeros(len(X)))
+    def replay(ast, X):
+        return np.zeros(len(X)) if isinstance(ast, Recurrence) else execute(ast, X)
+
+    monkeypatch.setattr("mnplib.models.artifacts.execute", replay)
     ts = TimeSeries(window_size=1, models=["arima", "moving_average"],
                     search_options={"arima": {"orders": [(1, 1, 0), (0, 1, 1)]}}).fit(series())
     assert ts.model_name_ == "moving_average_1"

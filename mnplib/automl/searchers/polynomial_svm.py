@@ -5,7 +5,6 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR
 
 from mnplib.automl.wrappers import SelectedFeaturesEstimator
-from mnplib.models.language import execute
 
 from ._feature_order import miscoding_feature_order
 from ._fit import fit_with_convergence_flag
@@ -57,39 +56,21 @@ class _PolynomialSVMSearcher(ModelFamilySearcher):
                     continue
                 if not converged:
                     diagnostics.append({**detail, "reason": "polynomial_svm_convergence_warning"})
+                    continue
 
                 public_model = SelectedFeaturesEstimator(
                     model, selected, n_features_in=context.X.shape[1],
                     feature_names=context.feature_names, transformer=scaler,
                 )
-                try:
-                    result = context.evaluator.evaluate(
-                        name=f"{self.family}_C_{C:.6g}_degree_{degree}", family=self.family,
-                        model=model, feature_indices=selected, X_adapter=X_scaled,
-                        result_model=public_model, input_transformer=scaler,
-                        hyperparameters=parameters,
-                    )
-                    with np.errstate(over="raise", invalid="raise", divide="raise"):
-                        canonical = execute(result.artifacts.description.ast, context.X)
-                except (ValueError, TypeError, ArithmeticError) as exc:
-                    diagnostics.append({**detail, "reason": "description_failed", "error": str(exc)})
-                    continue
-
-                predictions = result.artifacts.predictions
-                if self.estimator_cls is SVC:
-                    matches = canonical == predictions
-                else:
-                    matches = np.isfinite(canonical) & np.isclose(
-                        canonical, predictions, rtol=0.02, atol=0.03,
-                    )
-                if not np.all(matches):
-                    diagnostics.append({
-                        **detail, "reason": "description_fidelity_failed",
-                        "n_mismatched_predictions": int(np.count_nonzero(~matches)),
-                        "error": "Canonical predictions exceed the model-description fidelity tolerance.",
-                    })
-                    continue
-                results.append(result)
+                result = context.evaluator.try_evaluate(
+                    diagnostics,
+                    name=f"{self.family}_C_{C:.6g}_degree_{degree}", family=self.family,
+                    model=model, feature_indices=selected, X_adapter=X_scaled,
+                    result_model=public_model, input_transformer=scaler,
+                    hyperparameters=parameters,
+                )
+                if result is not None:
+                    results.append(result)
         return search_report(self.family, results, diagnostics)
 
 

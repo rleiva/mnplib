@@ -218,6 +218,7 @@ class _BaseMLPSearch(ModelFamilySearcher):
                 "n_selected_features": int(n_selected_features),
                 "hidden_layer_sizes": state[1],
             })
+            return None
 
         public_model = SelectedFeaturesEstimator(
             model,
@@ -226,7 +227,8 @@ class _BaseMLPSearch(ModelFamilySearcher):
             feature_names=context.feature_names,
             transformer=scaler,
         )
-        result = context.evaluator.evaluate(
+        result = context.evaluator.try_evaluate(
+            diagnostics,
             name=self._candidate_name(state, move),
             family=self.family,
             model=model,
@@ -242,6 +244,8 @@ class _BaseMLPSearch(ModelFamilySearcher):
                 "tol": self.tol,
             },
         )
+        if result is None:
+            return None
         return result, state
 
     def _moves(self, state, max_features):

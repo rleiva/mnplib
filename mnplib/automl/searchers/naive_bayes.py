@@ -108,7 +108,8 @@ class NaiveBayesSearcher(ModelFamilySearcher):
                 feature_names=context.feature_names,
             )
 
-            result = context.evaluator.evaluate(
+            result = context.evaluator.try_evaluate(
+                diagnostics,
                 name=self._candidate_name(n_selected_features),
                 family=self.family,
                 model=model,
@@ -117,6 +118,8 @@ class NaiveBayesSearcher(ModelFamilySearcher):
                 hyperparameters={"var_smoothing": self.var_smoothing},
             )
 
+            if result is None:
+                continue
             results.append(result)
 
         return search_report(self.family, results, diagnostics)

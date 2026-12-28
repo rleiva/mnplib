@@ -92,6 +92,7 @@ def test_polynomial_search_reports_failed_fits_and_continues(context):
 
 def test_polynomial_search_records_nonconvergence(context):
     report = _searcher(context, C_values=(0.1,), degree_values=(2,), max_iter=1).search(context)
+    assert not report.results
     assert any(item["reason"] == "polynomial_svm_convergence_warning" for item in report.diagnostics)
 
 
@@ -123,7 +124,7 @@ def test_polynomial_search_excludes_canonical_prediction_mismatches(context, mon
         actual = execute(*args)
         return 1 - actual if context.task == "classification" else actual + 100
 
-    monkeypatch.setattr(polynomial_svm, "execute", altered_predictions)
+    monkeypatch.setattr("mnplib.models.artifacts.execute", altered_predictions)
     report = _searcher(context, C_values=(1,), degree_values=(2,)).search(context)
     assert not report.results
     diagnostic, = report.diagnostics
@@ -135,7 +136,7 @@ def test_polynomial_search_reports_description_errors(context, monkeypatch):
     def fail(*args):
         raise ValueError("Invalid model expression")
 
-    monkeypatch.setattr(polynomial_svm, "execute", fail)
+    monkeypatch.setattr("mnplib.models.artifacts.execute", fail)
     report = _searcher(context, C_values=(1,), degree_values=(2,)).search(context)
     assert not report.results
     assert report.diagnostics[0]["reason"] == "description_failed"
@@ -144,7 +145,7 @@ def test_polynomial_search_reports_description_errors(context, monkeypatch):
 def test_polynomial_svr_rejects_excessive_quantization_drift():
     X, y = make_regression(n_samples=80, n_features=4, random_state=42)
     estimator = NescienceRegressor(models=["polynomial_svr"], search_options={
-        "polynomial_svr": {"C_values": [10.], "degree_values": [3]},
+        "polynomial_svr": {"C_values": [10.], "degree_values": [3], "max_iter": 50000},
     })
     with pytest.raises(ValueError, match="No candidate"):
         estimator.fit(X, y)

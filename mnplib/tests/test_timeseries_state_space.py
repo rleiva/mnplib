@@ -123,7 +123,7 @@ def test_structural_fit_failures_are_reported_per_candidate(monkeypatch):
 
 
 def test_structural_filter_with_unfaithful_description_is_not_selected(monkeypatch):
-    monkeypatch.setattr(searchers, "execute", lambda ast, X: np.zeros(len(X)))
+    monkeypatch.setattr("mnplib.models.artifacts.execute", lambda ast, X: np.zeros(len(X)))
     ts = structural(models=["local_level"])
     with pytest.raises(ValueError, match="description_fidelity_failed"):
         ts.fit(signal())

@@ -94,6 +94,29 @@ class EmpiricalSummary:
 # Validation and encoding
 #
 
+class _FittedStateMixin:
+    """Keep partially completed fits unavailable to prediction and reporting."""
+
+    def _reset_fit(self):
+        for name in tuple(vars(self)):
+            if name.endswith("_") and not name.startswith("__"):
+                delattr(self, name)
+
+    def __sklearn_is_fitted__(self):
+        return getattr(self, "is_fitted_", False)
+
+
+def _check_feature_matrix(X, n_features, columns=None, *, dtype=None):
+    """Check positional width and, for labeled inputs, the training column order."""
+    values = check_array(X, dtype=dtype, ensure_2d=True)
+    if values.shape[1] != n_features:
+        raise ValueError(f"Expected {n_features} features, got {values.shape[1]}.")
+    if columns is not None and isinstance(X, pd.DataFrame):
+        if not X.columns.equals(pd.Index(columns)):
+            raise ValueError("Feature names and order must match the training columns.")
+    return values
+
+
 def _resolve_feature_names(
     X=None, *, feature_names=None, n_features: int | None = None,
 ) -> list[object]:

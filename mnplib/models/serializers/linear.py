@@ -4,19 +4,19 @@ import numpy as np
 from ..._types import ResolvedTask
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.utils.validation import check_is_fitted
-from .base import SklearnSerializer, score_conditionals
+from .base import SklearnSerializer, score_conditionals, signed_sum
 from ..language import Constant, Label, Binary, Conditional
 
 
 def linear_expression(coefficients, intercept, features):
     """Preserve estimator column ordering and exact zero sparsity."""
-    result = Constant(float(intercept))
+    terms = []
     for coefficient, feature in zip(coefficients, features):
         coefficient = float(coefficient)
         if coefficient:
-            term   = Binary("*", Constant(abs(coefficient)), feature)
-            result = Binary("+" if coefficient > 0 else "-", result, term)
-    return result
+            term = Binary("*", Constant(abs(coefficient)), feature)
+            terms.append(("+" if coefficient > 0 else "-", term))
+    return signed_sum(Constant(float(intercept)), terms)
 
 
 def classification_rule(model, features):

@@ -13,10 +13,9 @@ import numpy as np
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import r2_score
 
-from mnplib.automl.evaluator import CandidateEvaluator
+from mnplib.automl.evaluator import CandidateEvaluator, candidate_diagnostics
 from mnplib.automl.searchers.base import ModelFamilySearcher, search_report
 from mnplib.models import ModelArtifacts, describe_model
-from mnplib.models.language import execute
 from mnplib.models.serializers.time_series import time_series_model_artifacts
 
 from .models import (
@@ -46,6 +45,27 @@ class TimeSeriesSearchContext:
     smoothing_windows: tuple[int, ...]
 
 
+def _evaluate_lagged(context, results, diagnostics, *, family, name, model, selected,
+                     hyperparameters=None, extra=None):
+    """Fit and verify a forecast rule on its selected lag columns."""
+    X = context.X[:, selected]
+    model.fit(X, context.y)
+    with candidate_diagnostics(diagnostics, family=family, candidate=name, **(hyperparameters or {})):
+        artifacts = time_series_model_artifacts(
+            model, X, feature_names=selected_feature_names(context, selected),
+            feature_indices=selected,
+        )
+        results.append(context.evaluator.evaluate_artifacts(
+            name=name, family=family, model=model, artifacts=artifacts,
+            estimator_score=float(model.score(X, context.y)),
+            hyperparameters=hyperparameters,
+            metadata=candidate_metadata(
+                context, family=family, model_name=name, selected=selected, extra=extra,
+            ),
+            result_factory=TimeSeriesCandidateResult,
+        ))
+
+
 class AutoregressiveSearcher(ModelFamilySearcher):
     """
     Evaluate a linear autoregressive candidate selected by miscoding.
@@ -68,29 +88,12 @@ class AutoregressiveSearcher(ModelFamilySearcher):
             model = LinearRegression()
         else:
             model = FixedLinearForecaster(weights=[], intercept=np.mean(context.y))
-        model.fit(context.X[:, selected], context.y)
-        model_name = "autoregressive"
-        artifacts = time_series_model_artifacts(
-            model, context.X[:, selected],
-            feature_names=selected_feature_names(context, selected),
-            feature_indices=selected,
+        results, diagnostics = [], []
+        _evaluate_lagged(
+            context, results, diagnostics, family=self.family, name="autoregressive",
+            model=model, selected=selected, extra={"selection_method": "miscoding"},
         )
-        result = context.evaluator.evaluate_artifacts(
-            name=model_name,
-            family=self.family,
-            model=model,
-            artifacts=artifacts,
-            estimator_score=float(model.score(context.X[:, selected], context.y)),
-            metadata=candidate_metadata(
-                context,
-                family=self.family,
-                model_name=model_name,
-                selected=selected,
-                extra={"selection_method": "miscoding"},
-            ),
-            result_factory=TimeSeriesCandidateResult,
-        )
-        return search_report(self.family, [result])
+        return search_report(self.family, results, diagnostics)
 
 
 class MovingAverageSearcher(ModelFamilySearcher):
@@ -106,28 +109,9 @@ class MovingAverageSearcher(ModelFamilySearcher):
         for window, selected in windows:
             model_name = f"moving_average_{window}"
             model = _window_model(moving_average_weights(window), selected, context, model_name)
-            model.fit(context.X[:, selected], context.y)
-            artifacts = time_series_model_artifacts(
-                model, context.X[:, selected],
-                feature_names=selected_feature_names(context, selected),
-                feature_indices=selected,
-            )
-            results.append(
-                context.evaluator.evaluate_artifacts(
-                    name=model_name,
-                    family=self.family,
-                    model=model,
-                    artifacts=artifacts,
-                    estimator_score=float(model.score(context.X[:, selected], context.y)),
-                    hyperparameters={"window": int(window)},
-                    metadata=candidate_metadata(
-                        context,
-                        family=self.family,
-                        model_name=model_name,
-                        selected=selected,
-                    ),
-                    result_factory=TimeSeriesCandidateResult,
-                )
+            _evaluate_lagged(
+                context, results, diagnostics, family=self.family, name=model_name,
+                model=model, selected=selected, hyperparameters={"window": int(window)},
             )
         return search_report(self.family, results, diagnostics)
 
@@ -147,28 +131,9 @@ class ExponentialSmoothingSearcher(ModelFamilySearcher):
                 model_name = f"exponential_smoothing_w{window}_a{alpha:g}"
                 weights = exponential_smoothing_weights(window, alpha)
                 model = _window_model(weights, selected, context, model_name)
-                model.fit(context.X[:, selected], context.y)
-                artifacts = time_series_model_artifacts(
-                    model, context.X[:, selected],
-                    feature_names=selected_feature_names(context, selected),
-                    feature_indices=selected,
-                )
-                results.append(
-                    context.evaluator.evaluate_artifacts(
-                        name=model_name,
-                        family=self.family,
-                        model=model,
-                        artifacts=artifacts,
-                        estimator_score=float(model.score(context.X[:, selected], context.y)),
-                        hyperparameters={"window": int(window), "alpha": float(alpha)},
-                        metadata=candidate_metadata(
-                            context,
-                            family=self.family,
-                            model_name=model_name,
-                            selected=selected,
-                        ),
-                        result_factory=TimeSeriesCandidateResult,
-                    )
+                _evaluate_lagged(
+                    context, results, diagnostics, family=self.family, name=model_name,
+                    model=model, selected=selected, hyperparameters={"window": int(window), "alpha": float(alpha)},
                 )
         return search_report(self.family, results, diagnostics)
 
@@ -213,35 +178,24 @@ class _StatsmodelsSearcher(ModelFamilySearcher):
             if constant[selected].any():
                 diagnostics.append({**detail, "reason": "constant_lag"})
                 continue
-            try:
-                with np.errstate(over="raise", invalid="raise", divide="raise"):
-                    description = describe_model(model)
-                    replay = execute(description.ast, context.X)
-            except (ValueError, ArithmeticError) as exc:
-                diagnostics.append({**detail, "reason": "description_failed", "error": str(exc)})
-                continue
-            matches = np.isclose(replay, predictions, rtol=0.02, atol=0.03)
-            if not matches.all():
-                diagnostics.append({**detail, "reason": "description_fidelity_failed",
-                                    "n_mismatched_predictions": int(np.count_nonzero(~matches))})
-                continue
-
-            artifacts = ModelArtifacts(selected.tolist(), predictions, description)
-            result = context.evaluator.evaluate_artifacts(
-                name=name, family=self.family, model=model, artifacts=artifacts,
-                estimator_score=float(r2_score(context.y, predictions)),
-                hyperparameters=parameters,
-                metadata=candidate_metadata(
-                    context, family=self.family, model_name=name, selected=selected,
-                    extra={"subset_semantics": "diagnostic_proxy" if model.uses_recurrence else "lag_inputs",
-                           "converged": True, "optimizer_iterations": iterations},
-                ),
-                result_factory=TimeSeriesCandidateResult,
-            )
-            if np.isfinite(result.nescience):
-                results.append(result)
-            else:
-                diagnostics.append({**detail, "reason": "nonfinite_nescience"})
+            with candidate_diagnostics(diagnostics, **detail):
+                description = describe_model(model)
+                artifacts = ModelArtifacts(selected.tolist(), predictions, description)
+                result = context.evaluator.evaluate_artifacts(
+                    name=name, family=self.family, model=model, artifacts=artifacts,
+                    estimator_score=float(r2_score(context.y, predictions)),
+                    hyperparameters=parameters,
+                    metadata=candidate_metadata(
+                        context, family=self.family, model_name=name, selected=selected,
+                        extra={"subset_semantics": "diagnostic_proxy" if model.uses_recurrence else "lag_inputs",
+                               "converged": True, "optimizer_iterations": iterations},
+                    ),
+                    result_factory=TimeSeriesCandidateResult,
+                )
+                if np.isfinite(result.nescience):
+                    results.append(result)
+                else:
+                    diagnostics.append({**detail, "reason": "nonfinite_nescience"})
         return search_report(self.family, results, diagnostics)
 
 

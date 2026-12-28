@@ -32,13 +32,13 @@ from sklearn.utils.validation import check_is_fitted
 from ._types import ResolvedTask, Task, XType
 from .inaccuracy import Inaccuracy
 from .miscoding import Miscoding
-from .utils import _resolve_bins, _resolve_feature_names, _resolve_y_isnumeric
+from .utils import _FittedStateMixin, _resolve_bins, _resolve_feature_names, _resolve_y_isnumeric
 
 
 AnomalyKind = Literal["all", "misclassified", "under_predicted", "over_predicted"]
 
 
-class ResidualAnalysis(BaseEstimator):
+class ResidualAnalysis(_FittedStateMixin, BaseEstimator):
     """Analyze empirical correction information for explicit model predictions.
 
     No model is trained by this class. Classification anomalies are label
@@ -66,10 +66,8 @@ class ResidualAnalysis(BaseEstimator):
         All attributes in X are available for correction-pattern explanation,
         not necessarily just those used by the predictive model.
         """
+        self._reset_fit()
         self._validate_configuration()
-        for name in list(vars(self)):
-            if name.endswith("_"):
-                delattr(self, name)
         y = self._vector(y, "y")
         predictions = self._vector(predictions, "predictions")
         if len(y) != len(predictions):
@@ -104,9 +102,6 @@ class ResidualAnalysis(BaseEstimator):
     def fit_y(self, y, *, predictions, sample_ids=None):
         """Fit prediction diagnostics without explanatory attributes."""
         return self.fit(None, y, predictions=predictions, sample_ids=sample_ids)
-
-    def __sklearn_is_fitted__(self):
-        return getattr(self, "is_fitted_", False)
 
     @staticmethod
     def _vector(values, name):

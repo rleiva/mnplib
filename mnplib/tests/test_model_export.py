@@ -61,7 +61,7 @@ def fitted_automl(request):
         models=[family],
         max_feature_prefixes=3,
         random_state=42,
-        search_options={"mlp": {"max_candidates": 1, "max_iter": 10}},
+        search_options={"mlp": {"max_candidates": 1, "solver": "lbfgs", "max_iter": 1000}},
     ).fit(X.iloc[:100], y[:100])
     return model, X.iloc[100:], y[100:], model_class
 
@@ -91,9 +91,12 @@ def test_pipeline_predictions_scores_and_methods_match(fitted_automl):
     assert pipeline.named_steps["estimator"] is not _estimator(model)
     assert pipeline.n_features_in_ == model.n_features_in_
     check_is_fitted(pipeline)
-    for inputs in (X, X.to_numpy(), X.to_numpy().tolist()):
-        np.testing.assert_allclose(pipeline.predict(inputs), model.predict(X))
-        assert pipeline.score(inputs, y) == pytest.approx(model.score(X, y))
+    np.testing.assert_allclose(pipeline.predict(X), model.predict(X))
+    assert pipeline.score(X, y) == pytest.approx(model.score(X, y))
+    for inputs in (X.to_numpy(), X.to_numpy().tolist()):
+        with pytest.warns(UserWarning, match="does not have valid feature names"):
+            np.testing.assert_allclose(pipeline.predict(inputs), model.predict(X))
+            assert pipeline.score(inputs, y) == pytest.approx(model.score(X, y))
 
     expected_input = _model_input(model, X)
     np.testing.assert_allclose(pipeline[:-1].transform(X), expected_input)
@@ -104,7 +107,7 @@ def test_pipeline_predictions_scores_and_methods_match(fitted_automl):
         assert not hasattr(pipeline, "predict_proba")
     if hasattr(_estimator(model), "decision_function"):
         np.testing.assert_allclose(
-            pipeline.decision_function(X.to_numpy()),
+            pipeline.decision_function(X),
             model.model_.decision_function(X.to_numpy()),
         )
 
@@ -112,10 +115,10 @@ def test_pipeline_predictions_scores_and_methods_match(fitted_automl):
 def test_pipeline_rejects_wrong_input_dimensions(fitted_automl):
     model, X, _, _ = fitted_automl
     pipeline = model.get_model(as_pipeline=True)
-    with pytest.raises(ValueError, match="features"):
-        pipeline.predict(X.to_numpy()[:, :-1])
-    with pytest.raises(ValueError, match="features"):
-        pipeline.predict(np.column_stack([X, np.ones(len(X))]))
+    for inputs in (X.to_numpy()[:, :-1], np.column_stack([X, np.ones(len(X))])):
+        with pytest.warns(UserWarning, match="does not have valid feature names"):
+            with pytest.raises(ValueError, match="features"):
+                pipeline.predict(inputs)
 
 
 def test_pipeline_preprocessing_is_an_independent_fitted_copy(fitted_automl):
@@ -147,7 +150,7 @@ def test_export_does_not_refit_estimator_or_preprocessing(fitted_automl, monkeyp
         monkeypatch.setattr(type(model.model_.transformer), "fit", reject_fit)
     model.get_model()
     pipeline = model.get_model(as_pipeline=True)
-    np.testing.assert_allclose(pipeline.predict(X.to_numpy()), model.predict(X))
+    np.testing.assert_allclose(pipeline.predict(X), model.predict(X))
 
 
 @pytest.mark.parametrize("as_pipeline", [False, True])
@@ -158,7 +161,7 @@ def test_export_joblib_round_trip(fitted_automl, as_pipeline):
     joblib.dump(exported, buffer)
     buffer.seek(0)
     restored = joblib.load(buffer)
-    inputs = X.to_numpy() if as_pipeline else _model_input(model, X)
+    inputs = X if as_pipeline else _model_input(model, X)
     np.testing.assert_allclose(restored.predict(inputs), model.predict(X))
 
 
@@ -196,8 +199,9 @@ def test_pipeline_can_be_refitted_independently(fitted_automl):
     model, X, y, _ = fitted_automl
     predictions = model.predict(X)
     pipeline = model.get_model(as_pipeline=True)
-    pipeline.fit(X.to_numpy(), y)
-    assert pipeline.predict(X.to_numpy()).shape == y.shape
+    with pytest.warns(UserWarning, match="does not have valid feature names"):
+        pipeline.fit(X.to_numpy(), y)
+        assert pipeline.predict(X.to_numpy()).shape == y.shape
     np.testing.assert_allclose(model.predict(X), predictions)
 
 

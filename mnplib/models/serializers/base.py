@@ -8,7 +8,19 @@ from sklearn.utils.validation import check_is_fitted
 from ...utils import _resolve_feature_names
 from ..artifacts import ModelArtifacts, _fitted_subset
 from ..description import ModelDescription
-from ..language import And, Binary, Conditional, Feature
+from ..language import And, Binary, Conditional, Constant, Feature
+
+
+def signed_sum(initial, terms):
+    """Keep long sequences of additions and subtractions shallow enough to parse."""
+    if len(terms) > 32:
+        middle = len(terms) // 2
+        return Binary("+", signed_sum(initial, terms[:middle]),
+                      signed_sum(Constant(0), terms[middle:]))
+    result = initial
+    for operator, term in terms:
+        result = Binary(operator, result, term)
+    return result
 
 
 def score_conditionals(scores, labels):

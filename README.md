@@ -1,26 +1,70 @@
-## Machine Learning with the Minimum Nescience Principle
+# mnplib 2.0: Machine Learning with the Minimum Nescience Principle
 
-`mnplib` is an open-source Python library for machine learning based on the **Minimum Nescience Principle**. It is built on top of [scikit-learn](https://scikit-learn.org/stable/) and [statsmdodels](https://www.statsmodels.org/) and provides tools for evaluating datasets, models, and automated machine-learning candidates through the lens of nescience.
+`mnplib` evaluates the information in a dataset, the predictions of a fitted model, and the complexity of its description. It can also search for classifiers, regressors, and time-series forecasters. It builds on [scikit-learn](https://scikit-learn.org/stable/) and [statsmodels](https://www.statsmodels.org/).
 
-The library is based on the [*Minimum Nescience Principle*](https://www.amazon.com/dp/B0GZH1FZ9J), a mathematical framework for measuring how well a problem is understood given a **representation** and a **description**. In machine learning, the representation is usually a dataset, while the description is a fitted model.
+The [Minimum Nescience Principle](https://www.amazon.com/dp/B0GZH1FZ9J) asks how well a representation and a description together explain a problem. In machine learning, the representation is typically a set of features and the description is a fitted model. Lower nescience means a better balance between the two on the data being evaluated.
 
-`mnplib` is currently focused on three main goals:
+## Installation
 
-* measuring the quality of data representations;
-* measuring the quality and complexity of fitted models;
-* exploring nescience-guided alternatives to conventional AutoML.
-
-> **Development status**
->
-> `mnplib 2` is an alpha release. The API, documentation, examples, and automated searchers are still under active development. The package is suitable for experimentation and testing, but it should not yet be considered production-ready.
-
-### Installation
-
-Install the development API from this checkout:
+Install the release with Python 3.10 or later:
 
 ```bash
-pip install -e .
+python -m pip install mnplib==2.0.0
 ```
+
+## Quick Start
+
+Evaluate a trained decision tree on Iris. The report shows which features the tree uses, how much target information its predictions preserve, and how compressible its description is.
+
+```python
+from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier
+from mnplib import Nescience
+from mnplib.reporting import format_analysis
+
+X, y = load_iris(as_frame=True, return_X_y=True)
+tree = DecisionTreeClassifier(min_samples_leaf=5, random_state=42).fit(X, y)
+
+metric = Nescience().fit(X, y)
+report = metric.model_analysis(tree)
+print(format_analysis(report))
+```
+
+For example, the score section of the report looks like this:
+
+```text
+Nescience                                                           0.5418
+Deficiency                                                          0.0868
+Surplus                                                             0.6345
+Inaccuracy                                                          0.0991
+Surfeit                                                             0.8685
+Miscoding                                                           0.4528
+Mismodel                                                            0.6181
+```
+
+Use `metric.nescience_model(tree)` for just the scalar. These are training-data diagnostics. To measure predictive performance on new observations, set aside test data before training.
+
+## Examples
+
+The [notebooks](https://github.com/rleiva/mnplib/tree/master/examples) use generated data or datasets bundled with the dependencies. From a repository checkout:
+
+```bash
+python -m pip install -e ".[examples]"
+python -m jupyterlab examples
+```
+
+| Task | Notebook |
+| --- | --- |
+| Select and rank features | [Miscoding](https://github.com/rleiva/mnplib/blob/master/examples/Miscoding.ipynb) |
+| Measure prediction and description quality | [Inaccuracy](https://github.com/rleiva/mnplib/blob/master/examples/Inaccuracy.ipynb), [Surfeit](https://github.com/rleiva/mnplib/blob/master/examples/Surfeit.ipynb) |
+| Compare fitted models | [Nescience and Mismodel](https://github.com/rleiva/mnplib/blob/master/examples/Nescience.ipynb), [scikit-learn models](https://github.com/rleiva/mnplib/blob/master/examples/Sklearn.ipynb) |
+| Search and export a model | [Classification](https://github.com/rleiva/mnplib/blob/master/examples/Classifier.ipynb), [Regression](https://github.com/rleiva/mnplib/blob/master/examples/Regressor.ipynb) |
+| Analyze lags and forecast | [Time-series analysis](https://github.com/rleiva/mnplib/blob/master/examples/TimeSeriesAnalysis.ipynb), [Forecasting](https://github.com/rleiva/mnplib/blob/master/examples/TimeSeries.ipynb) |
+| Investigate prediction errors | [Residuals and anomalies](https://github.com/rleiva/mnplib/blob/master/examples/Anomalies.ipynb) |
+| Inspect and share results | [Text reports](https://github.com/rleiva/mnplib/blob/master/examples/Reporting.ipynb), [Model descriptions](https://github.com/rleiva/mnplib/blob/master/examples/ModelDescriptions.ipynb) |
+| Compute empirical code lengths | [Utilities](https://github.com/rleiva/mnplib/blob/master/examples/Utils.ipynb) |
+
+## Working with Reports
 
 The library returns numerical metrics and factual diagnostics. Applications own interpretation thresholds, qualitative labels, recommendations, and explanatory wording. Reliability decisions and machine-readable failure codes remain part of the numerical API.
 
@@ -66,7 +110,15 @@ anomaly detection, optional attribute explanations, and predicted-state
 compressibility.
 
 ```python
-from mnplib import ResidualAnalysis, format_analysis
+from sklearn.datasets import load_diabetes
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import train_test_split
+from mnplib import ResidualAnalysis
+from mnplib.reporting import format_analysis
+
+data, target = load_diabetes(as_frame=True, return_X_y=True)
+X_train, X, y_train, y = train_test_split(data, target, random_state=42)
+fitted_model = LinearRegression().fit(X_train, y_train)
 
 diagnostics = ResidualAnalysis(task="regression").fit(
     X, y, predictions=fitted_model.predict(X),
@@ -100,8 +152,7 @@ generalization estimates. Joint occupancy and singleton-sample fraction expose
 sparsity; deterministic wrong mappings may have zero conditional information.
 The independently computed `inaccuracy` retains Inaccuracy's encoding, which
 fits numeric edges independently. Common-state correction lengths are therefore
-**not a decomposition of that score**. Model selection and metric formulas are
-unchanged.
+**not a decomposition of that score**.
 
 `feature_analysis()` uses all supplied attributes to describe variation between
 correction patterns within a requested anomaly group. It does not explain
@@ -140,31 +191,31 @@ the theory's non-computable quantities.
 `Miscoding` measures how well a dataset represents the target variable of a learning problem. It has two complementary components: `deficiency` and `surplus`. `Deficiency` measures the amount of target-relevant information that is missing from the available features, while `surplus` measures the amount of information contained in the features that is not useful to describe the target. A good representation should therefore have low deficiency and low surplus: it should contain the information needed to explain the target, but avoid unnecessary or irrelevant information.
 
 ```python
-import pandas as pd
 from sklearn.datasets import load_iris
-from mnplib.miscoding import Miscoding
+from mnplib import Miscoding
 
-iris = load_iris()
-X = pd.DataFrame(data=iris.data, columns=iris.feature_names)
-y = iris.target
-
-miscoding = Miscoding()
-miscoding.fit(X, y)
-
-miscoding.feature_analysis()
+X, y = load_iris(as_frame=True, return_X_y=True)
+miscoding = Miscoding().fit(X, y)
+fields = ["feature_name", "deficiency", "surplus", "miscoding", "is_reliable"]
+print(miscoding.feature_analysis()[fields].round(3).to_string(index=False))
 ```
 
 ```text
-	feature_index	feature_name	is_numeric	code_length_bits	deficiency	surplus	miscoding
-0	3	petal width (cm)	True	429.162687	0.109141	0.506488	0.366362
-1	2	petal length (cm)	True	426.897505	0.147596	0.525286	0.385817
-2	0	sepal length (cm)	True	466.167349	0.542982	0.766922	0.664454
-3	1	sepal width (cm)	True	426.921835	0.725199	0.846968	0.788438
+     feature_name  deficiency  surplus  miscoding  is_reliable
+ petal width (cm)       0.109    0.506      0.366         True
+petal length (cm)       0.148    0.525      0.386         True
+sepal length (cm)       0.543    0.767      0.664         True
+ sepal width (cm)       0.725    0.847      0.788         True
 ```
 
 For interactive applications, fit once and request only the needed diagnostics:
 
 ```python
+from sklearn.datasets import load_iris
+from mnplib import Miscoding
+
+X, y = load_iris(as_frame=True, return_X_y=True)
+miscoding = Miscoding().fit(X, y)
 # Subset metrics and reliability.
 overview = miscoding.subset_analysis([0, 1, 2])
 ordering = miscoding.rank_features(
@@ -207,8 +258,11 @@ Subset analysis reports metrics, reliability, and selected-feature metadata with
 For empirical calculation details, enable `Miscoding(debug=True)`:
 
 ```python
+from sklearn.datasets import load_iris
+from mnplib import Miscoding
 from mnplib.reporting import format_analysis
 
+X, y = load_iris(as_frame=True, return_X_y=True)
 diagnostics = Miscoding(debug=True).fit(X, y)
 print(format_analysis(diagnostics.feature_analysis()))
 print(format_analysis(diagnostics.subset_analysis([0, 1])))
@@ -261,7 +315,7 @@ from mnplib.reporting import format_analysis
 
 X, y = load_iris(return_X_y=True)
 
-model = DecisionTreeClassifier(min_samples_leaf=5)
+model = DecisionTreeClassifier(min_samples_leaf=5, random_state=42)
 model.fit(X, y)
 
 inaccuracy = Inaccuracy()
@@ -291,7 +345,7 @@ from mnplib.reporting import format_analysis
 
 X, y = load_iris(return_X_y=True)
 
-model = DecisionTreeClassifier(min_samples_leaf=5)
+model = DecisionTreeClassifier(min_samples_leaf=5, random_state=42)
 model.fit(X, y)
 
 surfeit = Surfeit()
@@ -379,7 +433,7 @@ from mnplib.reporting import format_analysis
 
 X, y = load_iris(return_X_y=True)
 
-model = DecisionTreeClassifier(min_samples_leaf=5)
+model = DecisionTreeClassifier(min_samples_leaf=5, random_state=42)
 model.fit(X, y)
 
 nescience = Nescience()
@@ -393,6 +447,13 @@ For an advanced comparison, give the model dimension three times the weight of
 the representation dimension:
 
 ```python
+from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier
+from mnplib import Nescience
+from mnplib.reporting import format_analysis
+
+X, y = load_iris(return_X_y=True)
+model = DecisionTreeClassifier(min_samples_leaf=5, random_state=42).fit(X, y)
 weighted = Nescience(weight=0.25).fit(X, y)
 report = weighted.model_analysis(model)
 print(format_analysis(report))
@@ -423,8 +484,12 @@ Analysis methods return dictionaries or DataFrames. Use `format_analysis()` for
 an aligned text summary in a notebook, terminal, or log:
 
 ```python
+from sklearn.datasets import load_iris
+from mnplib import Miscoding
 from mnplib.reporting import format_analysis
 
+X, y = load_iris(as_frame=True, return_X_y=True)
+miscoding = Miscoding().fit(X, y)
 selected_features = miscoding.select_features()
 report = miscoding.subset_analysis(selected_features)
 print(format_analysis(report))
@@ -451,28 +516,18 @@ Model-description strings and prediction arrays are omitted, long feature lists
 are abbreviated, and tables show at most 20 rows. The structured report remains
 available for programmatic use.
 
-See [Reporting.ipynb](examples/Reporting.ipynb) for examples covering every class.
+See [Reporting.ipynb](https://github.com/rleiva/mnplib/blob/master/examples/Reporting.ipynb) for examples of formatted reports.
 
 ### Automated Machine Learning
 
-`mnplib` includes AutoML tools for classification and regression.
+`NescienceClassifier` and `NescienceRegressor` select the candidate with the lowest finite nescience. Search uses the training data, not cross-validation. Compare candidates with `results_dataframe()`, and use `score(X_test, y_test)` on a separate test set for accuracy or R-squared.
 
-Unlike conventional AutoML systems, the goal is not to perform a large hyperparameter grid search, or to run time consuming cross-validations. Instead, the current design explores candidate models generated by nescience-guided principles, such as:
+| Task | Supported family names for `models` |
+| --- | --- |
+| Classification | `decision_tree`, `logistic_regression`, `naive_bayes`, `linear_svc`, `polynomial_svc` (binary only), `mlp` |
+| Regression | `decision_tree`, `linear_regression`, `linear_svr`, `polynomial_svr`, `mlp` |
 
-* feature selection based on miscoding-guided ranking;
-* robust accuracy computation;
-* model complexity measured by serialization;
-* optimal pruning paths, bounded local searches, ...
-
-AutoML uses feature ordering and model complexity analysis because the final objective is total nescience, not inaccuracy alone. A feature that increases inaccuracy may still be useful if it allows a model to reduce miscoding or surfeit enough to reduce total nescience.
-
-The library intentionally avoids time consuming AutoML mechanisms in its default methodology, such as:
-
-* broad hyperparameter grid search;
-* cross-validation-based model selection;
-* ensemble search as a default strategy.
-
-This is a design choice: the purpose of `mnplib` is to explore machine learning through nescience-guided representations, descriptions, and model comparison.
+Omit `models` to search all applicable families. Pass a list of names to limit the search. Candidates that do not converge or fail the canonical prediction check are excluded; inspect `diagnostics_` for the reasons.
 
 #### Auto Classification
 
@@ -480,17 +535,19 @@ The auto-classification class in `mnplib` automatically searches for a good clas
 
 ```python
 from sklearn.datasets import load_breast_cancer
-from mnplib.classifier import NescienceClassifier
+from sklearn.model_selection import train_test_split
+from mnplib import NescienceClassifier
 from mnplib.reporting import format_analysis
 
-X, y = load_breast_cancer(return_X_y=True)
+X, y = load_breast_cancer(as_frame=True, return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=42, stratify=y)
 
-model = NescienceClassifier()
-model.fit(X, y)
-
-predictions = model.predict(X)
-
+model = NescienceClassifier(random_state=42).fit(X_train, y_train)
 print(format_analysis(model.analysis()))
+print("Test accuracy:", model.score(X_test, y_test))
+
+pipeline = model.get_model(as_pipeline=True)
+predictions = pipeline.predict(X_test)
 ```
 
 #### Auto Regression
@@ -499,99 +556,32 @@ The auto-regressor class in `mnplib` automatically searches for a good regressio
 
 ```python
 from sklearn.datasets import load_diabetes
-from mnplib.regressor import NescienceRegressor
+from sklearn.model_selection import train_test_split
+from mnplib import NescienceRegressor
 from mnplib.reporting import format_analysis
 
-X, y = load_diabetes(return_X_y=True)
+X, y = load_diabetes(as_frame=True, return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=42)
 
-model = NescienceRegressor()
-model.fit(X, y)
-
-predictions = model.predict(X)
-
+model = NescienceRegressor(random_state=42).fit(X_train, y_train)
 print(format_analysis(model.analysis()))
+print("Test R-squared:", model.score(X_test, y_test))
+
+pipeline = model.get_model(as_pipeline=True)
+predictions = pipeline.predict(X_test)
 ```
 
-### User Guide
-
-The user guide contains the following sections:
-
-* [Feature Selection](https://github.com/rleiva/fastautoml/wiki/Feature-Selection)
-* [Model Inaccuacy](https://github.com/rleiva/fastautoml/wiki/Model-Inaccuracy)
-* [Model Complexity](https://github.com/rleiva/fastautoml/wiki/Model-Complexity)
-* [Hyperparameters Selection](https://github.com/rleiva/fastautoml/wiki/Hyperparameters-Selection)
-* [Auto Classification](https://github.com/rleiva/fastautoml/wiki/Auto-Classification)
-* [Auto Regression](https://github.com/rleiva/fastautoml/wiki/Auto-Regression)
-* [Time Series](https://github.com/rleiva/fastautoml/wiki/Time-Series-Analysis)
-* [Anomalies Detection](https://github.com/rleiva/nescience/wiki/Anomalies-Detection)
-
-### Testing
-
-To run the test suite from the repository root:
-
-```bash
-python -m pip install -e .
-python -m pytest tests
-```
-
-Using `python -m pytest` is recommended because it ensures that tests run with the same Python interpreter in which `mnplib` is installed.
-
-### Contributing
-
-This is an alpha release, and feedback is welcome.
-
-Useful contributions include:
-
-* testing the package on real datasets;
-* reporting bugs;
-* improving documentation;
-* adding examples;
-* reviewing the mathematical consistency of the metrics;
-* improving or extending model serializers;
-* proposing better nescience-guided search strategies.
-
-Please open issues or pull requests through the GitHub repository:
-
-https://github.com/rleiva/mnplib
-
-#### Reporting Issues
-
-When reporting a bug, please include:
-
-* the installed `mnplib` version;
-* the Python version;
-* the operating system;
-* a minimal code example;
-* the full error traceback;
-* the dataset shape and target type, when relevant.
-
-You can check the installed version with:
-
-```python
-import mnplib
-
-print(mnplib.__version__)
-```
-
-### Project Status
-
-`mnplib 2` is in alpha release, and is being redesigned. The package is being actively revised, and several parts of the API may still change.
-
-The current priority is to stabilize:
-
-* empirical code-length utilities;
-* miscoding, inaccuracy, surfeit, and nescience metrics;
-* explicit model serialization;
-* automated classification and regression workflows;
-* examples and documentation.
+`get_model(as_pipeline=True)` returns an independent scikit-learn pipeline with column selection and any fitted preprocessing. Give it the full input layout, including unused columns, in training order. Keep DataFrame names and order consistent. `get_model()` returns the fitted estimator alone, which expects only its own inputs after selection and preprocessing.
 
 ### Standalone Time-Series Analysis
 
 Analyze temporal information without fitting a forecasting model:
 
 ```python
-from mnplib.timeseries import TimeSeriesAnalysis
+from statsmodels.datasets import co2
+from mnplib import TimeSeriesAnalysis
 
+data = co2.load_pandas().data["co2"].interpolate()
 analysis = TimeSeriesAnalysis(max_lag=100).fit(data)
 auto_miscoding = analysis.lag_analysis()
 selected_lags = analysis.select_lags()
@@ -606,6 +596,11 @@ the largest lag is `floor(sqrt(n_observations))`.
 Pass `X` to analyze exogenous lags alongside target lags:
 
 ```python
+from statsmodels.datasets import macrodata
+from mnplib import TimeSeriesAnalysis
+
+data = macrodata.load_pandas().data
+y, X = data["realgdp"], data[["realcons", "realinv"]]
 analysis = TimeSeriesAnalysis(max_lag=12).fit(y, X)
 lags = analysis.lag_analysis()
 auto = lags.query("source == 'target'")
@@ -625,7 +620,7 @@ joint-state occupancy before interpreting them. Pairwise miscoding is computed
 only when explicitly requested. These diagnostics measure empirical information,
 not causality or held-out forecasting accuracy.
 
-The [time-series analysis notebook](examples/TimeSeriesAnalysis.ipynb) showcases
+The [time-series analysis notebook](https://github.com/rleiva/mnplib/blob/master/examples/TimeSeriesAnalysis.ipynb) showcases
 synthetic signals, Mauna Loa weekly CO2, and US macroeconomic data. It includes
 joint window-size comparisons on common target rows and rolling analysis, plus
 copper-market forecasting with chronological holdouts and persistence baselines. The
@@ -641,8 +636,10 @@ lags are skipped with a `constant_lag` diagnostic unless the window and target
 share a single value. In that case the forecast is that value.
 
 ```python
-from mnplib.timeseries import TimeSeries
+from statsmodels.datasets import copper
+from mnplib import TimeSeries
 
+y = copper.load_pandas().data["WORLDCONSUMPTION"]
 search = TimeSeries().fit(y)
 candidate = search.results_dataframe().iloc[-1]["candidate"]
 future = search.forecast(steps=12, candidate=candidate)
@@ -733,9 +730,13 @@ use the full-precision statsmodels result.
 ### Executable Model Descriptions
 
 ```python
+from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier
 from mnplib import describe_model
 from mnplib.models.language import execute
 
+X, y = load_iris(return_X_y=True)
+fitted_model = DecisionTreeClassifier(min_samples_leaf=5, random_state=42).fit(X, y)
 description = describe_model(fitted_model)
 canonical_text = description.canonical
 predictions = execute(description.ast, X)
@@ -747,6 +748,13 @@ and one deterministic renderer. Numeric parameters are rounded to three
 significant digits consistently in text, JSON, and execution. Full-precision
 estimator predictions can differ near decision boundaries. Human-readable
 feature names never change canonical text or surfeit.
+
+`describe_model()` describes the fitted model without predicting. When evaluating
+a model, `Nescience` and `Mismodel` check the canonical predictions against the
+estimator on the supplied rows. Classification requires exact labels; regression
+uses `rtol=0.02` and `atol=0.03`. A mismatch raises `ValueError`. Automated
+searches skip such candidates and record `description_fidelity_failed`.
+For full-precision predictions, use the fitted estimator or exported pipeline.
 
 MLP models support ReLU as the only hidden-layer activation. Hidden neurons use
 explicit conditional arithmetic; regression outputs remain linear, and
@@ -770,14 +778,32 @@ summaries. Metadata never controls execution, canonical text, or metric scores.
 Search metadata separately records how candidates were obtained. External
 applications such as Cajal may use these hints for presentation, without
 reconstructing computation from them. See
-[the model-language guide](examples/SerializerGrammarExamples.md) for syntax,
+[the model-language guide](https://github.com/rleiva/mnplib/blob/master/examples/SerializerGrammarExamples.md) for syntax,
 supported families, precision, execution safety, and schema details.
 
-### License
+## Development
 
-See the repository license file for licensing details.
+From the repository root, install the development dependencies and run the tests:
 
-### Citation
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+To build and validate the source distribution and wheel for this release, use a dedicated output directory:
+
+```bash
+python -m build --outdir dist/2.0.0
+python -m twine check --strict dist/2.0.0/*
+```
+
+Contributions are welcome. When [reporting an issue](https://github.com/rleiva/mnplib/issues), include `mnplib.__version__`, your Python version, operating system, a minimal reproducer, and the full traceback. For data-dependent issues, include the dataset shape and target type.
+
+## License
+
+`mnplib` is distributed under the [GNU General Public License, version 3 only](https://github.com/rleiva/mnplib/blob/master/LICENSE).
+
+## Citation
 
 If you use `mnplib` in academic or research work, please cite the associated theoretical work on the [*Minimum Nescience Principle*](https://www.amazon.com/dp/B0GZH1FZ9J).
 
@@ -788,7 +814,6 @@ If you use `mnplib` in academic or research work, please cite the associated the
   year      = {2026},
   isbn      = {9798258956484},
   note      = {ASIN: B0GZH1FZ9J},
-  url       = {https://www.amazon.com/dp/B0GZH1FZ9J},
-  urldate   = {2026-09-14}
+  url       = {https://www.amazon.com/dp/B0GZH1FZ9J}
 }
 ```

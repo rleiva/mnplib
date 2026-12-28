@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from sklearn.base import clone
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from mnplib.automl.wrappers import SelectedFeaturesEstimator
@@ -74,7 +75,6 @@ class DecisionTreePruningSearcher(ModelFamilySearcher):
                 random_state=self.random_state,
                 min_samples_leaf=5,
             )
-            initial.fit(X_selected, context.y)
             pruning_path = initial.cost_complexity_pruning_path(
                 X_selected,
                 context.y,
@@ -82,10 +82,7 @@ class DecisionTreePruningSearcher(ModelFamilySearcher):
             alphas = self._unique_alphas(pruning_path.ccp_alphas)
 
             for index, alpha in enumerate(alphas):
-                model = self.estimator_cls(
-                    ccp_alpha=float(alpha),
-                    random_state=self.random_state,
-                )
+                model = clone(initial).set_params(ccp_alpha=float(alpha))
                 model.fit(X_selected, context.y)
 
                 signature = (
@@ -115,16 +112,17 @@ class DecisionTreePruningSearcher(ModelFamilySearcher):
                     n_features_in=context.X.shape[1],
                     feature_names=context.feature_names,
                 )
-                results.append(
-                    context.evaluator.evaluate(
-                        name=self._candidate_name(prefix_size, index, alpha),
-                        family=self.family,
-                        model=model,
-                        feature_indices=selected,
-                        result_model=public_model,
-                        hyperparameters={"ccp_alpha": float(alpha)},
-                    )
+                result = context.evaluator.try_evaluate(
+                    diagnostics,
+                    name=self._candidate_name(prefix_size, index, alpha),
+                    family=self.family,
+                    model=model,
+                    feature_indices=selected,
+                    result_model=public_model,
+                    hyperparameters={"ccp_alpha": float(alpha)},
                 )
+                if result is not None:
+                    results.append(result)
 
         return search_report(self.family, results, diagnostics)
 

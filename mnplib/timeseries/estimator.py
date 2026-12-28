@@ -20,10 +20,10 @@ import pandas as pd
 
 from sklearn.base import BaseEstimator
 from sklearn.metrics import r2_score
-from sklearn.utils import check_array
 from sklearn.utils.validation import check_is_fitted
 
 from mnplib.automl import CandidateEvaluator
+from mnplib.utils import _FittedStateMixin, _check_feature_matrix
 from mnplib.automl.descriptions import describe_candidate_model
 from mnplib.automl.configuration import validated_search_options
 from mnplib.automl.results import candidate_results_dataframe
@@ -55,7 +55,7 @@ ModelName = Literal[
 ]
 
 
-class TimeSeries(BaseEstimator):
+class TimeSeries(_FittedStateMixin, BaseEstimator):
     """
     Forecast a numeric time series using nescience-based model selection.
 
@@ -126,17 +126,19 @@ class TimeSeries(BaseEstimator):
 
     def fit(self, y, X=None):
         """Fit forecasting candidates and select the one with minimum nescience."""
+        self._reset_fit()
         self._validate_configuration()
 
         builder = LaggedRepresentationBuilder(window_size=self.window_size)
         representation, X_exogenous, exogenous_names = builder.build(y, X)
 
-        self.y_ = builder.validate_y(y)
-        self.X_exogenous_ = X_exogenous
+        self.y_ = builder.validate_y(y).copy()
+        self.X_exogenous_ = None if X_exogenous is None else X_exogenous.copy()
+        self._exogenous_columns_ = X.columns.copy() if isinstance(X, pd.DataFrame) else None
         self.exogenous_feature_names_ = exogenous_names
         self.window_size_ = builder.resolve_window_size(len(self.y_))
         self.X_supervised_ = representation.X
-        self.y_supervised_ = representation.y
+        self.y_supervised_ = self.y_[self.window_size_:]
         self.feature_names_in_ = np.asarray(representation.feature_names, dtype=object)
         self.feature_metadata_ = tuple(representation.feature_metadata)
 
@@ -450,7 +452,9 @@ class TimeSeries(BaseEstimator):
         if X_future is None:
             future = np.repeat(np.asarray(history[-1]).reshape(1, -1), steps, axis=0)
         else:
-            future = check_array(X_future, dtype=float, ensure_2d=True)
+            future = _check_feature_matrix(
+                X_future, n_exogenous, self._exogenous_columns_, dtype=float
+            )
             if future.shape != (steps, n_exogenous):
                 raise ValueError(
                     f"X_future must have shape ({steps}, {n_exogenous}). Got {future.shape}."

@@ -16,7 +16,7 @@ import pandas as pd
 
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.utils import check_X_y, check_array
+from sklearn.utils import check_X_y
 from sklearn.utils.validation import check_is_fitted
 
 from ._diagnostics import warn_unreliable_estimate
@@ -24,7 +24,7 @@ from ._types import XType
 from .automl import CandidateEvaluator, CandidateResult
 from .automl.descriptions import describe_candidate_model
 from .automl.configuration import validated_search_options
-from .automl.results import candidate_results_dataframe
+from .automl.results import best_candidate, candidate_results_dataframe
 from .automl.wrappers import export_sklearn_model
 from .automl.searchers import (
     DecisionTreePruningSearcher,
@@ -36,7 +36,7 @@ from .automl.searchers import (
     SearchContext,
 )
 from .nescience import Nescience
-from .utils import _resolve_feature_names
+from .utils import _FittedStateMixin, _check_feature_matrix, _resolve_feature_names
 
 SUPPORTED_MODELS = (
     "decision_tree",
@@ -47,7 +47,7 @@ SUPPORTED_MODELS = (
     "mlp",
 )
 
-class NescienceClassifier(ClassifierMixin, BaseEstimator):
+class NescienceClassifier(ClassifierMixin, _FittedStateMixin, BaseEstimator):
     """
     Construct and select classifiers by the minimum-nescience principle.
 
@@ -146,11 +146,15 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
         self : NescienceClassifier
             Fitted estimator.        
         """
-        model_names   = self._resolve_model_names()
-        X_checked, y_checked = check_X_y(X, y, dtype=None, ensure_2d=True)
+        self._reset_fit()
+        model_names = self._resolve_model_names()
+        X_checked, y_checked = check_X_y(X, y, dtype=None, ensure_2d=True, copy=True)
+        self._input_columns_ = X.columns.copy() if isinstance(X, pd.DataFrame) else None
+        if self._input_columns_ is not None and not self._input_columns_.is_unique:
+            raise ValueError("Training feature names must be unique.")
 
         self.X_                = X_checked
-        self.y_                = y_checked
+        self.y_                = y_checked.copy()
         self.n_samples_in_     = X_checked.shape[0]
         self.n_features_in_    = X_checked.shape[1]
         self.model_names_      = tuple(model_names)
@@ -176,17 +180,7 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
         self.searchers_   = self._resolve_searchers(model_names)
         self._fit_searchers()
 
-        valid_results = [
-            result
-            for result in self.results_
-            if np.isfinite(result.nescience)
-        ]
-        if not valid_results:
-            raise ValueError(
-                "No candidate with finite nescience could be evaluated."
-            )
-
-        best_result               = min(valid_results, key=lambda result: result.nescience)
+        best_result = best_candidate(self.results_, self.diagnostics_)
         self.best_result_         = best_result
         self.model_               = best_result.model
         self.best_nescience_      = float(best_result.nescience)
@@ -206,7 +200,7 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
         Predict classes with the selected minimum-nescience classifier.
         """
         check_is_fitted(self)
-        X_checked = check_array(X, dtype=None, ensure_2d=True)
+        X_checked = _check_feature_matrix(X, self.n_features_in_, self._input_columns_)
         return self.model_.predict(X_checked)
 
     def predict_proba(self, X):
@@ -220,7 +214,7 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
                 "The selected classifier does not implement predict_proba()."
             )
 
-        X_checked = check_array(X, dtype=None, ensure_2d=True)
+        X_checked = _check_feature_matrix(X, self.n_features_in_, self._input_columns_)
         return self.model_.predict_proba(X_checked)
 
     def score(self, X, y):
@@ -228,8 +222,8 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
         Return the native score of the selected classifier.
         """
         check_is_fitted(self)
-        X_checked, y_checked = check_X_y(X, y, dtype=None, ensure_2d=True)
-        return self.model_.score(X_checked, y_checked)
+        X_checked = _check_feature_matrix(X, self.n_features_in_, self._input_columns_)
+        return self.model_.score(X_checked, y)
 
     def get_model(self, *, as_pipeline: bool = False) -> BaseEstimator:
         """
@@ -252,8 +246,10 @@ class NescienceClassifier(ClassifierMixin, BaseEstimator):
             mnplib. Changing it does not affect this classifier. Probability
             prediction is available when the selected estimator supports it.
         """
-        check_is_fitted(self, "is_fitted_")
-        return export_sklearn_model(self.model_, as_pipeline=as_pipeline)
+        check_is_fitted(self)
+        return export_sklearn_model(
+            self.model_, as_pipeline=as_pipeline, columns=self._input_columns_
+        )
 
     def nescience(self) -> float:
         """

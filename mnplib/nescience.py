@@ -82,10 +82,10 @@ class Nescience(BaseEstimator):
         self._validate_weight()
         y  = _validate_vector(y, name="y")
  
-        X_checked, y_checked   = check_X_y(X, y, dtype=None, ensure_2d=True)
+        X_checked, y_checked   = check_X_y(X, y, dtype=None, ensure_2d=True, copy=True)
         self.X_                = X_checked
-        self._model_X_         = X
-        self.y_                = y_checked
+        self._model_X_         = X.copy() if hasattr(X, "columns") else X_checked
+        self.y_                = y_checked.copy()
         self.n_samples_in_     = X_checked.shape[0]
         self.n_features_in_    = X_checked.shape[1]
         self.miscoding_        = Miscoding(X_type=self.X_type, y_type=self.y_type).fit(X, y_checked)

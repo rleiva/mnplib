@@ -5,15 +5,31 @@ Reusable candidate evaluator for minimum-nescience AutoML search.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
 from mnplib.models import ModelArtifacts, sklearn_model_artifacts
+from mnplib.models.artifacts import DescriptionFidelityError
 from mnplib.models.language import Constant, Feature, Binary
 from mnplib.models.language.transform import substitute_features
 from mnplib.mismodel import mismodel
 
 from .results import CandidateResult
+
+
+@contextmanager
+def candidate_diagnostics(diagnostics, **detail):
+    """Record a failed candidate without aborting the rest of the search."""
+    try:
+        yield
+    except DescriptionFidelityError as exc:
+        diagnostics.append({
+            **detail, "reason": "description_fidelity_failed",
+            "n_mismatched_predictions": exc.count, "error": str(exc),
+        })
+    except (ValueError, TypeError, ArithmeticError, RecursionError) as exc:
+        diagnostics.append({**detail, "reason": "description_failed", "error": str(exc)})
 
 
 class CandidateEvaluator:
@@ -33,6 +49,15 @@ class CandidateEvaluator:
         self.y = y
         self.nescience = nescience
         self.feature_names = [str(name) for name in feature_names]
+
+    def try_evaluate(self, diagnostics, **candidate) -> CandidateResult | None:
+        """Evaluate one search candidate and record any description failure."""
+        with candidate_diagnostics(
+            diagnostics, candidate=candidate["name"], family=candidate["family"],
+            **candidate.get("hyperparameters", {}),
+        ):
+            return self.evaluate(**candidate)
+        return None
 
     def evaluate(
         self,
@@ -117,6 +142,7 @@ class CandidateEvaluator:
         """
         Return a structured result from explicit model artifacts.
         """
+        artifacts.check_fidelity(self.X, classification=hasattr(model, "classes_"))
         subset_diagnostics = self.nescience.miscoding_.subset_analysis(
             artifacts.subset
         )

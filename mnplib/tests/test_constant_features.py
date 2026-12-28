@@ -139,6 +139,10 @@ def test_constant_text_column_preserves_numeric_inference(estimator, family):
     assert metric.constant_features_.tolist() == [False, True]
     assert augmented.components() == pytest.approx(reference.components())
     assert augmented.best_result_.is_reliable == reference.best_result_.is_reliable
+    inputs = X.assign(tag="fixed")
+    np.testing.assert_array_equal(
+        augmented.get_model(as_pipeline=True).predict(inputs), augmented.predict(inputs),
+    )
 
 
 @pytest.mark.parametrize("estimator,family", [
@@ -159,7 +163,8 @@ def test_automl_candidates_and_exports_ignore_constants(estimator, family):
     X = pd.DataFrame({"bias": 3., "signal": signal, "padding": 0.})
     y = (signal > 0).astype(int) if estimator is NescienceClassifier else signal
     model = estimator(
-        models=[family], random_state=1, search_options={"mlp": {"max_candidates": 1, "max_iter": 5}},
+        models=[family], random_state=1,
+        search_options={"mlp": {"max_candidates": 1, "solver": "lbfgs", "max_iter": 1000}},
     ).fit(X, y)
     for result in model.results_:
         assert result.artifacts.description.feature_indices == (1,)

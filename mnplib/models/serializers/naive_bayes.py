@@ -4,7 +4,7 @@ import numpy as np
 from ..._types import ResolvedTask
 from sklearn.naive_bayes import GaussianNB
 from sklearn.utils.validation import check_is_fitted
-from .base import SklearnSerializer, score_conditionals
+from .base import SklearnSerializer, score_conditionals, signed_sum
 from ..language import Constant, Label, Binary
 
 
@@ -26,14 +26,14 @@ class NaiveBayesSerializer(SklearnSerializer):
     def serialize(self, model, *, features):
         scores = []
         for index, prior in enumerate(model.class_prior_):
-            score = Constant(float(np.log(prior)))
+            terms = []
             for column in self.subset(model):
                 variance = float(model.var_[index, column])
                 if variance <= 0:
                     raise ValueError("Gaussian variances must be positive.")
-                score = Binary("+", score, Constant(float(-0.5 * np.log(2 * np.pi * variance))))
+                terms.append(("+", Constant(float(-0.5 * np.log(2 * np.pi * variance)))))
                 residual = Binary("-", features[column], Constant(float(model.theta_[index, column])))
                 penalty = Binary("/", Binary("**", residual, Constant(2)), Constant(2 * variance))
-                score = Binary("-", score, penalty)
-            scores.append(score)
+                terms.append(("-", penalty))
+            scores.append(signed_sum(Constant(float(np.log(prior))), terms))
         return score_conditionals(scores, tuple(Label(value) for value in model.classes_))

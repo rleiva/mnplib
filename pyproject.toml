@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "Machine learning with the Minimum Nescience Principle"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "GPL-3.0-only" }
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 authors = [
     { name = "R. Garcia Leiva", email = "rgarcialeiva@gmail.com" },
 ]
@@ -20,7 +21,7 @@ keywords = [
     "time-series",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
@@ -31,7 +32,6 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "joblib>=1.6",
     "lark>=1.2",
     "numpy>=1.23",
     "pandas>=1.5",
@@ -42,18 +42,24 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "build>=1.2",
+    "joblib>=1.2",
     "pytest>=8.0",
     "twine>=5.0",
 ]
 examples = [
-    "jupyter>=1.0",
+    "jupyterlab>=4",
+    "ipykernel>=6",
     "matplotlib>=3.7",
 ]
 
 [project.urls]
 Homepage = "https://github.com/rleiva/mnplib"
+Documentation = "https://github.com/rleiva/mnplib/tree/master/examples"
 Repository = "https://github.com/rleiva/mnplib"
 Issues = "https://github.com/rleiva/mnplib/issues"
+
+[tool.setuptools]
+include-package-data = false
 
 [tool.setuptools.dynamic]
 version = { attr = "mnplib.__version__" }
