@@ -18,6 +18,7 @@ from sklearn.base import BaseEstimator
 from sklearn.utils import check_X_y
 from sklearn.utils.validation import check_is_fitted
 
+from ._diagnostics import joint_state_diagnostics
 from ._types import YType
 from .utils import (
     _resolve_bins,
@@ -42,7 +43,8 @@ class Inaccuracy(BaseEstimator):
     where K(y), K(y_hat), and K(y, y_hat) are empirical code lengths.
 
     ``prediction_analysis()`` and ``model_analysis()`` return flat reports with
-    inaccuracy, code lengths, and descriptive joint-state counts.
+    inaccuracy, code lengths, and the empirical support of prediction-target
+    pairs. The reliability assessment does not change the inaccuracy score.
 
     Numeric targets use ``max(2, floor(2 * n_samples**(1/3)))`` uniform bins.
     This target-based count is shared by the target, predictions, and their
@@ -152,26 +154,40 @@ class Inaccuracy(BaseEstimator):
     def prediction_analysis(self, predictions) -> dict[str, object]:
         """Analyze predictions against the fitted target.
 
-        Return inaccuracy, sample count, resolved ``y_type`` and numeric bin
-        count, and target, prediction, and joint code lengths in bits.
-        Categorical targets use None for ``resolved_n_bins``.
+        Parameters
+        ----------
+        predictions : array-like of shape (n_samples,)
+            Predicted values in the same order as the fitted target.
 
-        Joint-state counts, mean occupancy, and singleton fraction describe
-        sparsity without imposing a reliability rejection threshold.
+        Returns
+        -------
+        dict
+            Inaccuracy, sample count, resolved target type and bin count,
+            marginal and joint code lengths in bits, and joint support
+            statistics. Categorical targets use None for ``resolved_n_bins``.
+
+        Notes
+        -----
+        For observed prediction-target pairs, ``singleton_state_fraction``
+        is the share of distinct pairs seen once. ``singleton_sample_fraction``
+        is the share of predictions belonging to those pairs.
+
+        ``is_reliable`` applies the default empirical support criterion to the
+        joint distribution. ``failure_reason`` is None when supported and
+        ``"joint_distribution_too_sparse"`` otherwise. Sparse estimates retain
+        their numerical scores without a warning. The flag does not measure
+        predictive performance.
         """
         check_is_fitted(self)
         pred               = self._validate_predictions(predictions)
         prediction_summary = self._empirical_summary(pred)
         joint_summary      = self._empirical_summary(pred, self.y_)
-        n_states           = int(joint_summary.n_states)
-        n_singletons       = int(np.count_nonzero(joint_summary.counts == 1))
         return {
             "inaccuracy": self._inaccuracy_from_lengths(
                 len_pred   = prediction_summary.code_length,
                 len_joint  = joint_summary.code_length,
                 pred       = pred,
             ),
-            "n_samples"       : int(self.n_samples_in_),
             "y_type"          : "numeric" if self.y_isnumeric_ else "categorical",
             "resolved_n_bins" : (
                 _resolve_bins("auto", n_samples=self.n_samples_in_)
@@ -180,10 +196,7 @@ class Inaccuracy(BaseEstimator):
             "target_code_length_bits"     : float(self.len_y_),
             "prediction_code_length_bits" : float(prediction_summary.code_length),
             "joint_code_length_bits"      : float(joint_summary.code_length),
-            "n_observed_joint_states"     : n_states,
-            "mean_joint_occupancy"        : float(self.n_samples_in_ / n_states),
-            "n_singleton_joint_states"    : n_singletons,
-            "singleton_fraction"          : float(n_singletons / n_states),
+            **joint_state_diagnostics(joint_summary),
         }
 
     def model_analysis(self, model, *, X=None, feature_names=None,

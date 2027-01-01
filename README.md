@@ -78,13 +78,64 @@ Invalid inputs raise exceptions. Reliability diagnostics describe the statistica
 support of an empirical estimate: a computable estimate is returned even when
 `is_reliable=False`. That flag does not mean the metric is unavailable.
 
-Miscoding assesses the joint empirical state space after discretization. Mean
-joint occupancy below 2 or a singleton-state fraction above 0.5 marks an estimate
-as unreliable. Reports retain the observed-state counts, sample count, occupancy,
-singleton fraction, resolved bin count, and `failure_reason`. Discretization can
-be valid while the resulting empirical probabilities have weak support.
+Both `empirical_distribution_vector` and `empirical_distribution_array` return
+an `EmpiricalSummary`. A state is a category, a numeric bin, or a combination
+of these labels. Only states observed in the sample count, not empty bins or
+all possible combinations. Changing the discretization can change which
+observations share a state. The summary's `states`, `counts`, and
+`probabilities` arrays are read-only. Use `.copy()` for an editable array.
 
-Feature, subset, and model scoring convenience methods emit one `RuntimeWarning`
+```python
+from mnplib.utils import assess_reliability, empirical_distribution_vector
+
+summary = empirical_distribution_vector(list("abcccddd"), numeric=False)
+print(summary.n_samples, summary.n_states, summary.n_singletons)  # 8 4 2
+print(summary.mean_occupancy, summary.singleton_state_fraction)  # 2.0 0.5
+print(summary.singleton_sample_fraction)                        # 0.25
+print(assess_reliability(summary))                              # True
+print(assess_reliability(summary, min_mean_occupancy=3))        # False
+```
+
+For `n` observations and `q` distinct observed states, mean occupancy is `n / q`.
+A singleton is a state seen exactly once. For `q1` singletons:
+
+- `singleton_state_fraction` is the share of observed states seen once (`q1 / q`).
+- `singleton_sample_fraction` is the share of samples in those states (`q1 / n`).
+
+By default, `assess_reliability` requires mean occupancy of at least 2 and
+`singleton_state_fraction` of at most 0.5. The sample fraction is descriptive only.
+The keyword arguments
+`min_mean_occupancy` and `max_singleton_state_fraction` apply only to that call.
+Neither constructing a summary nor assessing it warns about sparsity.
+
+These are heuristic checks of empirical support, not statistical guarantees.
+Passing them does not ensure the code length accurately approximates
+Kolmogorov complexity: frequency-based codes can miss algorithmic regularities
+even in well-supported distributions.
+
+Joint distribution reports use the same eight fields:
+
+| Field | Meaning |
+|---|---|
+| `n_samples` | Number of observations (`n`) |
+| `n_observed_joint_states` | Distinct observed combinations (`q`) |
+| `mean_joint_occupancy` | Observations per observed combination (`n / q`) |
+| `n_singleton_joint_states` | Combinations seen once (`q1`) |
+| `singleton_state_fraction` | Share of combinations seen once (`q1 / q`) |
+| `singleton_sample_fraction` | Share of observations in those combinations (`q1 / n`) |
+| `is_reliable` | Whether the joint distribution passes both empirical support checks |
+| `failure_reason` | `None` if supported, otherwise `"joint_distribution_too_sparse"` |
+
+Miscoding checks the joint distribution of nonconstant selected features
+and the target. Nescience, AutoML candidate tables, and time-series reports
+use these same subset diagnostics. For an empty or constant-only subset,
+`n_samples` remains available, the five joint-state statistics are unset,
+and the subset is treated as reliable with no failure reason.
+Inaccuracy describes prediction-target pairs. ResidualAnalysis describes
+correction patterns, which can differ from Inaccuracy's pairs for numeric
+targets because the two analyses use different bin edges.
+
+Miscoding's feature, subset, and model scoring methods emit one `RuntimeWarning`
 per call when returning an unreliable estimate. Analysis methods return numerical
 metrics and diagnostics quietly. Feature selection and ranking use finite scores;
 their detailed paths are quiet, and their compact outputs warn once if an accepted
@@ -93,14 +144,15 @@ step is unreliable. The functional interfaces follow the same policy.
 AutoML and time-series search rank finite candidates by nescience, regardless of
 reliability. Fitting warns once when the selected candidate has weak empirical
 support. Inspect `analysis()` and `results_dataframe()` when comparing candidates;
-a small score alone does not establish statistical support.
+a small score alone does not establish statistical support. A `CandidateResult`
+without a subset assessment has `is_reliable=None`, displayed as "Not assessed".
 
 NaN represents an unavailable or nonfinite quantity, not weak statistical support.
 Examples include a missing native estimator score, a metric aggregate with a
 nonfinite component, and time-series fitted values before a complete lag window.
-Inaccuracy reports joint occupancy descriptively without an additional rejection
-threshold; Surfeit uses its defined compression calculation. Reliability does not
-alter anomaly detection rules, metric formulas, or binning.
+Inaccuracy and ResidualAnalysis report weak support without emitting a warning,
+rejecting a score, or changing anomaly detection. Surfeit uses its defined
+compression calculation.
 
 ### Residual and Correction Analysis
 
@@ -148,17 +200,30 @@ only anomalies.
 `analysis()` reports empirical code lengths K(target), K(predictions), K(joint),
 K(target | predictions) and K(predictions | target), without codebook costs.
 These are empirical Shannon descriptions, not exact Kolmogorov complexity or
-generalization estimates. Joint occupancy and singleton-sample fraction expose
-sparsity; deterministic wrong mappings may have zero conditional information.
+generalization estimates. For correction patterns, `singleton_state_fraction` is the
+share of **distinct patterns** seen once, while `singleton_sample_fraction` is
+the share of **samples** with a unique pattern. For pattern counts of
+`[1, 1, 1, 9]`, these are 3/4 and 3/12, respectively. Neither determines anomaly status.
+Deterministic wrong mappings may have zero conditional information.
 The independently computed `inaccuracy` retains Inaccuracy's encoding, which
 fits numeric edges independently. Common-state correction lengths are therefore
 **not a decomposition of that score**.
+
+The top-level reliability flag describes correction patterns; the nested flag
+describes prediction-target pairs. They can differ in regression. To inspect
+both for the same fitted detector:
+
+```python
+report = diagnostics.analysis()
+for label, analysis in [("Corrections", report), ("Inaccuracy", report["inaccuracy_analysis"])]:
+    print(label, analysis["is_reliable"], analysis["failure_reason"])
+```
 
 `feature_analysis()` uses all supplied attributes to describe variation between
 correction patterns within a requested anomaly group. It does not explain
 anomaly membership or establish causality. Empty/insufficient anomaly groups,
 single patterns, and missing attributes have machine-readable statuses.
-Empirical reliability diagnostics are delegated to Miscoding; computable
+Feature-subset reliability diagnostics are delegated to Miscoding; computable
 scores remain available even for sparsely populated correction patterns. The optional
 `max_features` bounds the greedy selection; returned DataFrames preserve names.
 
@@ -301,6 +366,8 @@ Metrics and model searches resolve numeric discretization internally. `Miscoding
 
 `Inaccuracy` and `Surfeit` use the target-vector rule, `max(2, floor(2 * n_samples**(1/3)))`. Inaccuracy shares the count across target, prediction, and joint distributions. Regression anomaly detection uses the same vector rule with common target-domain bin edges. Nescience, AutoML, and time series delegate to these component policies.
 
+For example, at 63, 64, and 65 observations, the vector rule gives 7, 8, and 8 bins, respectively. With three nonconstant features, the adaptive rule gives 3, 4, and 4 bins.
+
 Reports expose resolved bin counts where relevant. Sparse subset distributions remain subject to reliability checks. Explicit bin configuration is available in the low-level `mnplib.utils` functions: `discretize_vector`, `empirical_distribution_vector`, and `empirical_distribution_array`.
 
 #### Inaccuracy
@@ -327,7 +394,9 @@ print(format_analysis(report))
 
 Inaccuracy reports contain the information-based score, empirical code lengths
 in bits, and joint-distribution diagnostics for both numeric and categorical
-targets.
+targets. Even perfect predictions can have `is_reliable=False` if every
+prediction-target pair occurs just once. The flag assesses support for the
+empirical estimate, not the model's predictive performance.
 
 #### Surfeit
 

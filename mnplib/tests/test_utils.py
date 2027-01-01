@@ -1,6 +1,7 @@
 from dataclasses import fields
 from inspect import isfunction
 from typing import get_args
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -16,6 +17,7 @@ from mnplib.utils import (
     _resolve_y_isnumeric,
     _validate_vector,
     _validate_y_type,
+    assess_reliability,
     discretize_vector,
     empirical_distribution_array,
     empirical_distribution_vector,
@@ -33,7 +35,7 @@ def _object_array(values):
 def test_utils_public_api():
     # Verify that utils exposes only the intended public API.
     assert set(utils.__all__) == {
-        "EmpiricalSummary", "discretize_vector",
+        "EmpiricalSummary", "assess_reliability", "discretize_vector",
         "empirical_distribution_vector", "empirical_distribution_array",
     }
     public_functions = {
@@ -42,7 +44,8 @@ def test_utils_public_api():
         and value.__module__ == utils.__name__
     }
     assert public_functions == {
-        "discretize_vector", "empirical_distribution_vector", "empirical_distribution_array"
+        "assess_reliability", "discretize_vector",
+        "empirical_distribution_vector", "empirical_distribution_array",
     }
 
 
@@ -169,6 +172,25 @@ def test_resolve_bins_uses_policy_and_subset_context(n_bins, subset_size, expect
 def test_resolve_bins_defaults_to_one_dimensional_adaptation():
     # Verify adaptive binning defaults to the one-dimensional automatic rule.
     assert _resolve_bins("adaptive", 100) == _resolve_bins("auto", 100)
+
+
+@pytest.mark.parametrize("root", [4, 5, 6, 7, 8, 10, 20, 1_000_000])
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_bin_counts_at_and_around_perfect_cubes(root, offset):
+    n = root**3 + offset
+    expected = 2 * root - int(offset < 0)
+    assert _resolve_bins("auto", n) == expected
+    for divisor in (1, 2, 3, 4):
+        size = 2**divisor - 1
+        assert _resolve_bins("adaptive", n, subset_size=size) == max(2, expected // divisor)
+
+
+def test_distributions_apply_cube_root_rule_before_rounding():
+    x = np.arange(64, dtype=float)
+    np.testing.assert_array_equal(discretize_vector(x), np.repeat(np.arange(8), 8))
+    assert empirical_distribution_vector(x).n_states == 8
+    assert empirical_distribution_array(np.column_stack([x, x, x])).n_states == 4
+    assert empirical_distribution_array(np.column_stack([x, x])[:-1]).n_states == 5
 
 
 @pytest.mark.parametrize("n_bins", [3, "auto", "adaptive"])
@@ -376,6 +398,11 @@ def test_single_column_array_matches_vector(n_bins, numeric):
     assert vector.code_length == array.code_length
     assert vector.n_samples == array.n_samples
     assert vector.n_states == array.n_states
+    assert vector.n_singletons == array.n_singletons
+    assert vector.mean_occupancy == array.mean_occupancy
+    assert vector.singleton_state_fraction == array.singleton_state_fraction
+    assert vector.singleton_sample_fraction == array.singleton_sample_fraction
+    assert assess_reliability(vector) is assess_reliability(array)
 
 
 @pytest.mark.parametrize("numeric", [True, False])
@@ -619,6 +646,132 @@ def test_distributions_reject_unhashable_categorical_values():
         empirical_distribution_vector(x, numeric=False)
     with pytest.raises(TypeError, match="unhashable"):
         empirical_distribution_array(x[:, None], numeric=False)
+
+
+# ---------------------------------------------------------------------------
+# Empirical support
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("form", ["vector", "array"])
+@pytest.mark.parametrize("counts,n_samples,n_singletons,occupancy,fraction,reliable", [
+    ([2, 2, 2, 2], 8, 0, 2.0, 0.0, True),
+    ([1, 1, 1, 1], 4, 4, 1.0, 1.0, False),
+    ([2, 1, 3, 4], 10, 1, 2.5, 0.25, True),
+    ([1, 1, 3, 3], 8, 2, 2.0, 0.5, True),
+    ([1, 1, 1, 9], 12, 3, 3.0, 0.75, False),
+    ([1, 1, 2, 2], 6, 2, 1.5, 0.5, False),
+    ([100], 100, 0, 100.0, 0.0, True),
+    ([1], 1, 1, 1.0, 1.0, False),
+])
+def test_observed_support(form, counts, n_samples, n_singletons, occupancy, fraction, reliable):
+    labels = np.repeat(np.arange(len(counts)), counts)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if form == "vector":
+            summary = empirical_distribution_vector(labels.astype(str), numeric=False)
+        else:
+            pairs = np.column_stack([labels // 2, labels % 2])
+            summary = empirical_distribution_array(pairs, numeric=False)
+
+        np.testing.assert_array_equal(summary.counts, counts)
+        assert summary.n_samples == n_samples
+        assert summary.n_states == len(counts)
+        assert summary.n_singletons == n_singletons
+        assert summary.mean_occupancy == occupancy
+        assert summary.singleton_state_fraction == fraction
+        assert summary.singleton_sample_fraction == n_singletons / n_samples
+        assert assess_reliability(summary) is reliable
+        assert summary.code_length == _code_length_from_counts(counts)
+
+
+@pytest.mark.parametrize("form", ["vector", "array"])
+def test_summary_arrays_protect_cached_statistics_without_freezing_input(form):
+    x = np.array([0, 1, 1, 2, 2, 2])
+    if form == "vector":
+        summary = empirical_distribution_vector(x, numeric=False)
+    else:
+        summary = empirical_distribution_array(x[:, None], numeric=False)
+    assert summary.n_singletons == 1
+    x[:] = 0
+    for values in (summary.states, summary.counts, summary.probabilities):
+        assert not values.flags.writeable
+        with pytest.raises(ValueError):
+            values[...] = 0
+    np.testing.assert_array_equal(summary.counts, [1, 2, 3])
+    assert summary.n_singletons == 1
+    assert assess_reliability(summary) is True
+
+
+def test_support_uses_observed_combinations_after_discretization():
+    X = pd.DataFrame({"value": [0., 0.3, 0.6, 0.7, 0.8, 1.], "label": list("aabbbb")})
+    coarse = empirical_distribution_array(X, numeric=[True, False], n_bins=2)
+    fine = empirical_distribution_array(X, numeric=[True, False], n_bins=4)
+    np.testing.assert_array_equal(coarse.counts, [2, 4])
+    assert (coarse.n_states, coarse.mean_occupancy, coarse.singleton_state_fraction) == (2, 3., 0.)
+    assert assess_reliability(coarse) is True
+    np.testing.assert_array_equal(fine.counts, [1, 1, 2, 2])
+    assert (fine.n_states, fine.mean_occupancy, fine.singleton_state_fraction) == (4, 1.5, 0.5)
+    assert assess_reliability(fine) is False
+
+
+def test_custom_thresholds_are_inclusive_and_local_to_the_assessment():
+    summary = empirical_distribution_vector(list("aabcccdddd"), numeric=False)
+    assert assess_reliability(
+        summary, min_mean_occupancy=np.float32(2.5), max_singleton_state_fraction=np.float64(0.25),
+    ) is True
+    assert assess_reliability(summary, min_mean_occupancy=np.int64(3)) is False
+    assert assess_reliability(summary, max_singleton_state_fraction=np.uint8(0)) is False
+    assert assess_reliability(summary) is True
+    single = empirical_distribution_vector([1.0])
+    assert assess_reliability(single, min_mean_occupancy=0, max_singleton_state_fraction=1) is True
+    assert assess_reliability(single) is False
+
+
+@pytest.mark.parametrize("name,threshold", [
+    ("min_mean_occupancy", np.float32(8 / 3)),
+    ("max_singleton_state_fraction", np.float16(1 / 3)),
+])
+def test_numpy_thresholds_do_not_reduce_precision_of_support_statistics(name, threshold):
+    summary = empirical_distribution_vector(list("abbbcccc"), numeric=False)
+    assert assess_reliability(summary, **{name: float(threshold)}) is False
+    assert assess_reliability(summary, **{name: threshold}) is False
+
+
+@pytest.mark.parametrize("name", ["min_mean_occupancy", "max_singleton_state_fraction"])
+@pytest.mark.parametrize("value", [
+    -1, -0.01, np.nan, np.inf, -np.inf, np.float32(np.nan),
+    True, False, np.bool_(False), None, "0.5", 1j, np.timedelta64(1, "D"),
+    [0.5], np.array(0.5), np.array([0.5]),
+])
+def test_reliability_rejects_invalid_thresholds(name, value):
+    summary = empirical_distribution_vector([1.0])
+    with pytest.raises(ValueError, match=name):
+        assess_reliability(summary, **{name: value})
+
+
+def test_singleton_state_fraction_threshold_cannot_exceed_one():
+    summary = empirical_distribution_vector([1.0])
+    with pytest.raises(ValueError, match="max_singleton_state_fraction"):
+        assess_reliability(summary, max_singleton_state_fraction=np.nextafter(1., 2.))
+
+
+def test_repeated_assessments_scan_for_singletons_once(monkeypatch):
+    summary = empirical_distribution_vector([0, 1, 1, 2, 2, 2], numeric=False)
+    count_nonzero = np.count_nonzero
+    calls = []
+
+    def record(values):
+        calls.append(values.size)
+        return count_nonzero(values)
+
+    monkeypatch.setattr(utils.np, "count_nonzero", record)
+    assert summary.n_singletons == 1
+    assert summary.singleton_state_fraction == pytest.approx(1 / 3)
+    assert summary.singleton_sample_fraction == pytest.approx(1 / 6)
+    assert assess_reliability(summary) is True
+    assert assess_reliability(summary, min_mean_occupancy=3) is False
+    assert calls == [summary.n_states]
 
 
 # ---------------------------------------------------------------------------

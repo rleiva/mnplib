@@ -25,8 +25,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from types import SimpleNamespace
-
 from sklearn.exceptions import NotFittedError
 
 import mnplib.miscoding as miscoding_module
@@ -39,6 +37,7 @@ from mnplib.miscoding import (
     select_features,
 )
 from mnplib.utils import (
+    _EmpiricalStatistics,
     _adaptive_n_bins,
     _auto_n_bins,
     empirical_distribution_array,
@@ -54,7 +53,8 @@ RELIABILITY_FIELDS = {
     "n_observed_joint_states",
     "mean_joint_occupancy",
     "n_singleton_joint_states",
-    "singleton_fraction",
+    "singleton_state_fraction",
+    "singleton_sample_fraction",
 }
 
 
@@ -120,14 +120,8 @@ def make_reliable_low_dimensional_data():
     return np.column_stack([x0, x1]), y
 
 
-def _statistics(code_length, counts=(5.0, 5.0)):
-    counts = np.asarray(counts, dtype=float)
-    return SimpleNamespace(
-        code_length=float(code_length),
-        n_samples=int(np.sum(counts)),
-        n_states=int(counts.size),
-        n_singletons=int(np.count_nonzero(counts == 1)),
-    )
+def _statistics(code_length):
+    return _EmpiricalStatistics(code_length, n_samples=10, n_states=2, n_singletons=0)
 
 
 def test_constructor_defaults():
@@ -344,7 +338,8 @@ def test_empty_subset_has_full_deficiency_and_zero_surplus():
     assert details["n_observed_joint_states"] is None
     assert details["mean_joint_occupancy"] is None
     assert details["n_singleton_joint_states"] is None
-    assert details["singleton_fraction"] is None
+    assert details["singleton_state_fraction"] is None
+    assert details["singleton_sample_fraction"] is None
     assert details["n_selected_features"] == 0
     assert details["resolved_n_bins"] is None
 
@@ -485,7 +480,10 @@ def test_subset_analysis_includes_reliability_diagnostics():
     assert details["n_observed_joint_states"] >= 1
     assert details["mean_joint_occupancy"] >= 2.0
     assert details["n_singleton_joint_states"] >= 0
-    assert 0.0 <= details["singleton_fraction"] <= 0.5
+    assert 0.0 <= details["singleton_state_fraction"] <= 0.5
+    assert details["singleton_sample_fraction"] == (
+        details["n_singleton_joint_states"] / details["n_samples"]
+    )
 
 
 def test_reliable_small_subset_returns_finite_values():
@@ -516,7 +514,8 @@ def test_unreliable_high_dimensional_subset_returns_finite_values():
     assert details["n_observed_joint_states"] == X.shape[0]
     assert details["mean_joint_occupancy"] == pytest.approx(1.0)
     assert details["n_singleton_joint_states"] == X.shape[0]
-    assert details["singleton_fraction"] == pytest.approx(1.0)
+    assert details["singleton_state_fraction"] == pytest.approx(1.0)
+    assert details["singleton_sample_fraction"] == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize("mode", ["deficiency", "surplus", "miscoding"])
@@ -806,7 +805,8 @@ def test_rank_features_return_details_has_expected_shape():
         "n_observed_joint_states",
         "mean_joint_occupancy",
         "n_singleton_joint_states",
-        "singleton_fraction",
+        "singleton_state_fraction",
+        "singleton_sample_fraction",
         "deficiency_improvement",
         "surplus_change",
         "miscoding_improvement",
@@ -963,7 +963,8 @@ def test_rank_features_with_adaptive_bins_returns_full_path_details():
         "n_observed_joint_states",
         "mean_joint_occupancy",
         "n_singleton_joint_states",
-        "singleton_fraction",
+        "singleton_state_fraction",
+        "singleton_sample_fraction",
         "deficiency_improvement",
         "surplus_change",
         "miscoding_improvement",

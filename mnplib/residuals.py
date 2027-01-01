@@ -29,10 +29,18 @@ from sklearn.base import BaseEstimator
 from sklearn.utils import check_X_y
 from sklearn.utils.validation import check_is_fitted
 
+from ._diagnostics import JOINT_SUPPORT_FIELDS, joint_state_diagnostics
 from ._types import ResolvedTask, Task, XType
 from .inaccuracy import Inaccuracy
 from .miscoding import Miscoding
-from .utils import _FittedStateMixin, _resolve_bins, _resolve_feature_names, _resolve_y_isnumeric
+from .utils import (
+    _EmpiricalStatistics,
+    _FittedStateMixin,
+    _code_length_from_counts,
+    _resolve_bins,
+    _resolve_feature_names,
+    _resolve_y_isnumeric,
+)
 
 
 AnomalyKind = Literal["all", "misclassified", "under_predicted", "over_predicted"]
@@ -181,20 +189,40 @@ class ResidualAnalysis(_FittedStateMixin, BaseEstimator):
         return table.reset_index(drop=True)
 
     def analysis(self) -> dict[str, object]:
-        """Return full-population numerical diagnostics without feature fitting."""
+        """Return full-population numerical diagnostics without feature fitting.
+
+        Returns
+        -------
+        dict
+            Anomaly counts, correction information, empirical code lengths,
+            correction-pattern support and the prediction analysis.
+
+        Notes
+        -----
+        Each correction pattern is an observed pair of predicted and true
+        states. ``n_singleton_joint_states`` counts patterns seen once.
+        ``singleton_state_fraction`` divides this count by the number of
+        distinct patterns. ``singleton_sample_fraction`` divides it by the
+        number of samples. Both use the complete fitted population.
+
+        ``is_reliable`` assesses empirical support for these correction
+        patterns. ``failure_reason`` is None for sufficient support and
+        ``"joint_distribution_too_sparse"`` otherwise. Neither field affects
+        anomaly detection. The nested ``inaccuracy_analysis`` assesses its
+        own joint distribution. For regression it bins predictions and
+        targets independently, so the two assessments can differ.
+        """
         check_is_fitted(self)
-        true_counts = np.array(list(self._state_count_dict(self.y_true_state_).values()))
-        pred_counts = np.array(list(self._state_count_dict(self.y_pred_state_).values()))
-        pair_counts = np.array(list(self._pair_count_dict(self.y_pred_state_, self.y_true_state_).values()))
-        target = self._code_length(true_counts)
-        predicted = self._code_length(pred_counts)
-        joint = self._code_length(pair_counts)
+        target = self._target_code_length_
+        predicted = self._prediction_code_length_
+        patterns = self._correction_statistics_
+        joint = patterns.code_length
         return {
             "report_kind": "residuals", "scope": "all_samples", "task": self.task_,
-            "n_samples": self.n_samples_in_, "n_features": self.n_features_in_,
+            "n_features": self.n_features_in_,
             "n_anomalies": int(self.anomaly_mask_.sum()),
             "anomaly_rate": float(self.anomaly_mask_.mean()),
-            "n_correction_patterns": int(len(pair_counts)),
+            "n_correction_patterns": patterns.n_states,
             "inaccuracy": float(self.inaccuracy_analysis_["inaccuracy"]),
             "inaccuracy_analysis": deepcopy(self.inaccuracy_analysis_),
             "inaccuracy_encoding": "independent_numeric_bins" if self.task_ == "regression" else "categorical",
@@ -208,9 +236,7 @@ class ResidualAnalysis(_FittedStateMixin, BaseEstimator):
             "prediction_conditional_code_length_bits": max(0., joint - target),
             "mean_local_correction_information": float(self.local_correction_information_.mean()),
             "mean_negative_local_explanatory_gain": float(self.negative_local_explanatory_gain_.mean()),
-            "n_observed_joint_states": len(pair_counts),
-            "mean_joint_occupancy": float(self.n_samples_in_ / len(pair_counts)),
-            "singleton_fraction": float(np.sum(pair_counts == 1) / self.n_samples_in_),
+            **joint_state_diagnostics(patterns),
         }
 
     def patterns_dataframe(self, *, only_anomalies=False, kind: AnomalyKind = "all"):
@@ -290,10 +316,6 @@ class ResidualAnalysis(_FittedStateMixin, BaseEstimator):
                          "anomaly_count": int(anomaly_counts[i])})
         return {"attribute": attribute, "kind": encoding, "anomaly_kind": kind,
                 "n_samples": self.n_samples_in_, "n_anomalies": int(mask.sum()), "bins": bins}
-
-    @staticmethod
-    def _code_length(counts):
-        return max(0., float(-np.sum(counts * np.log2(counts / counts.sum()))))
 
     def _explain_features(
         self,
@@ -463,6 +485,17 @@ class ResidualAnalysis(_FittedStateMixin, BaseEstimator):
         true_counts = self._state_count_dict(true_state)
         pred_counts = self._state_count_dict(pred_state)
         pair_counts = self._pair_count_dict(pred_state, true_state)
+
+        self._target_code_length_ = _code_length_from_counts(
+            np.fromiter(true_counts.values(), dtype=float),
+        )
+        self._prediction_code_length_ = _code_length_from_counts(
+            np.fromiter(pred_counts.values(), dtype=float),
+        )
+        counts = np.fromiter(pair_counts.values(), dtype=float)
+        self._correction_statistics_ = _EmpiricalStatistics.from_counts(
+            counts, n_samples=n_samples, code_length=_code_length_from_counts(counts),
+        )
 
         correction = np.full(n_samples, np.nan, dtype=float)
         negative_gain = np.full(n_samples, np.nan, dtype=float)
@@ -747,13 +780,9 @@ class ResidualAnalysis(_FittedStateMixin, BaseEstimator):
                 "surplus",
                 "miscoding",
                 "is_constant",
+                "resolved_n_bins",
                 "is_reliable",
                 "failure_reason",
-                "resolved_n_bins",
-                "n_samples",
-                "n_observed_joint_states",
-                "mean_joint_occupancy",
-                "n_singleton_joint_states",
-                "singleton_fraction",
+                *JOINT_SUPPORT_FIELDS,
             ]
         )

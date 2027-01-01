@@ -56,7 +56,8 @@ def test_subset_report_includes_names_reliability_and_joint_counts(classificatio
     assert "Joint distribution" in text
     assert "Observed states" in text
     assert "Mean occupancy" in text
-    assert "Singleton fraction" in text
+    assert "Singleton state fraction" in text
+    assert "Singleton sample fraction" in text
     assert format_analysis(subset_analysis([0, 1], X=X, y=y)) == text
 
 
@@ -73,6 +74,19 @@ def test_sparse_and_empty_subset_reports():
     assert "Joint distribution" not in empty
 
 
+@pytest.mark.parametrize("debug", [False, True])
+def test_feature_tables_abbreviate_names_but_show_full_failure_reason(debug):
+    name = "a_very_long_feature_name_for_a_sparse_distribution"
+    y = np.arange(20).astype(str)
+    X = pd.DataFrame({name: y})
+    table = Miscoding(debug=debug).fit(X, y).feature_analysis()
+    text = format_analysis(table)
+    assert "joint_distribution_too_sparse" in text
+    assert name[:21] + "..." in text
+    assert name not in text
+    assert table.iloc[0]["feature_name"] == name
+
+
 def test_prediction_and_description_reports_include_information_scores_and_units():
     numeric = Inaccuracy(y_type="numeric").fit_y([0., 1., 2., 3.])
     report = numeric.prediction_analysis([0., 2., 1., 5.])
@@ -81,8 +95,12 @@ def test_prediction_and_description_reports_include_information_scores_and_units
     assert "MAE" not in text and "RMSE" not in text and "Accuracy" not in text
     assert "Code lengths (bits)" in text
     assert "Subset reliability" not in text
+    assert "Joint distribution reliability" in text
     categorical = format_analysis(prediction_analysis([0, 1, 1, 1], y=[0, 0, 1, 1]))
     assert "Inaccuracy Analysis" in categorical
+    assert "Singleton sample fraction 0.5000" in " ".join(categorical.split())
+    assert "Joint distribution reliability Unreliable" in " ".join(categorical.split())
+    assert "joint_distribution_too_sparse" in categorical
     assert "Code lengths (bits)" in categorical
     assert "MAE" not in categorical and "RMSE" not in categorical and "Accuracy" not in categorical
     surfeit = format_analysis(description_analysis("predict: x0\n" * 30, y=[0, 0, 1, 1]))
@@ -159,6 +177,28 @@ def test_anomaly_reports_cover_explanation_states(classification_data, patterns,
     assert "Anomalies" in text and "Anomaly rate" in text
     assert "Empirical common-state code lengths (bits)" in text
     assert pickle.dumps(report) == before
+
+
+def test_residual_report_distinguishes_state_and_sample_fractions():
+    y = [0, 1, 0] + [1] * 9
+    pred = [0, 0, 1] + [1] * 9
+    report = ResidualAnalysis(task="classification").fit_y(y, predictions=pred).analysis()
+    text = " ".join(format_analysis(report).split())
+    assert "Joint distribution reliability Unreliable" in text
+    assert "Failure reason joint_distribution_too_sparse" in text
+    assert "Singleton states 3" in text
+    assert "Singleton state fraction 0.7500" in text
+    assert "Singleton sample fraction 0.2500" in text
+
+
+def test_residual_report_shows_correction_support_independently_of_inaccuracy():
+    report = ResidualAnalysis(task="regression").fit_y(
+        [0., 0., 0., 3., 3., 3.], predictions=[0.1, 0.2, 0.3] * 2,
+    ).analysis()
+    text = " ".join(format_analysis(report).split())
+    assert "Joint distribution reliability Reliable" in text
+    assert "Failure reason" not in text
+    assert "joint_distribution_too_sparse" in format_analysis(report["inaccuracy_analysis"])
 
 
 def test_regression_anomaly_report_labels_kind_and_overall_detection(classification_data):

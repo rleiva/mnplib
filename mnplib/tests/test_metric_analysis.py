@@ -22,7 +22,7 @@ INACCURACY_FIELDS = {
     "inaccuracy", "n_samples", "y_type", "resolved_n_bins",
     "target_code_length_bits", "prediction_code_length_bits", "joint_code_length_bits",
     "n_observed_joint_states", "mean_joint_occupancy", "n_singleton_joint_states",
-    "singleton_fraction",
+    "singleton_state_fraction", "singleton_sample_fraction", "is_reliable", "failure_reason",
 }
 
 
@@ -41,7 +41,10 @@ def test_categorical_prediction_analysis_reports_code_lengths_and_counts():
     assert report["n_observed_joint_states"] == 3
     assert report["mean_joint_occupancy"] == pytest.approx(4 / 3)
     assert report["n_singleton_joint_states"] == 2
-    assert report["singleton_fraction"] == pytest.approx(2 / 3)
+    assert report["singleton_state_fraction"] == pytest.approx(2 / 3)
+    assert report["singleton_sample_fraction"] == 2 / 4
+    assert report["is_reliable"] is False
+    assert report["failure_reason"] == "joint_distribution_too_sparse"
     assert report["inaccuracy"] == pytest.approx(metric.inaccuracy_predictions(predictions))
     assert set(report) == INACCURACY_FIELDS
     assert report == prediction_analysis(predictions, y=y)
@@ -72,19 +75,22 @@ def test_label_permutation_preserves_target_information():
     report = Inaccuracy().fit_y(y).prediction_analysis(predictions)
 
     assert report["inaccuracy"] == 0.
+    assert report["is_reliable"] is True
+    assert report["failure_reason"] is None
     assert set(report) == INACCURACY_FIELDS
 
 
-def test_joint_sparsity_is_descriptive_for_prediction_analysis():
+def test_perfect_predictions_can_have_sparse_joint_support():
     y = np.arange(30)
     report = Inaccuracy(y_type="categorical").fit_y(y).prediction_analysis(y)
 
     assert report["n_observed_joint_states"] == 30
     assert report["mean_joint_occupancy"] == 1.
-    assert report["singleton_fraction"] == 1.
+    assert report["singleton_state_fraction"] == 1.
+    assert report["singleton_sample_fraction"] == 1.
     assert report["inaccuracy"] == 0.
-    assert "is_reliable" not in report
-    assert "failure_reason" not in report
+    assert report["is_reliable"] is False
+    assert report["failure_reason"] == "joint_distribution_too_sparse"
 
 
 @pytest.mark.parametrize("predictions,inaccuracy", [([1] * 4, 0.), ([0] * 4, 1.)])
@@ -94,6 +100,9 @@ def test_constant_prediction_analysis(predictions, inaccuracy):
     assert set(report) == INACCURACY_FIELDS
     assert report["target_code_length_bits"] == 0.
     assert report["joint_code_length_bits"] == 0.
+    assert report["singleton_sample_fraction"] == 0.
+    assert report["is_reliable"] is True
+    assert report["failure_reason"] is None
 
 
 @pytest.mark.parametrize("y_type", ["numeric", "categorical"])

@@ -55,7 +55,8 @@ _JOINT_FIELDS = (
     ("n_observed_joint_states", "Observed states", "d"),
     ("mean_joint_occupancy", "Mean occupancy", ".4f"),
     ("n_singleton_joint_states", "Singleton states", "d"),
-    ("singleton_fraction", "Singleton fraction", ".4f"),
+    ("singleton_state_fraction", "Singleton state fraction", ".4f"),
+    ("singleton_sample_fraction", "Singleton sample fraction", ".4f"),
 )
 
 _AUTOML_TASKS = {
@@ -103,14 +104,17 @@ def format_analysis(report: Mapping[str, object] | pd.DataFrame) -> str:
     analysis helpers return the same supported report structures.
 
     Scores use four decimal places and code lengths use three decimal places
-    in bits. Nonfinite values and subset failures are explicit. AutoML scores
+    in bits. Nonfinite values and reliability failures are explicit. Residual
+    reports show the reliability of correction patterns; pass the nested
+    ``inaccuracy_analysis`` to inspect prediction-target support. AutoML scores
     are labeled with their recorded evaluation context; classification scores
     use percentages.
     Only supplied hyperparameters are displayed; no model defaults are inferred.
 
     Dictionary summaries wrap at 78 characters and feature lists show at most
     eight entries. Tables show feature or lag identifiers and metric values
-    for at most 20 rows, with long cells abbreviated.
+    for at most 20 rows, with long feature names abbreviated and failure
+    reasons shown in full.
     Model strings, prediction arrays, and unrecognized fields are omitted.
     Miscoding debug reports include empirical code lengths and bin/state counts.
     In these reports, X denotes the feature or selected feature subset.
@@ -148,7 +152,7 @@ def format_analysis(report: Mapping[str, object] | pd.DataFrame) -> str:
     if metric == "miscoding":
         context.extend(_rows(report, _MISCODING_DEBUG_CONTEXT))
     context.extend(_selected_features(report))
-    context.extend(_reliability(report))
+    context.extend(_reliability(report, subset=metric in ("miscoding", "nescience")))
     sections = [(None, context), (None, _rows(report, _METRIC_FIELDS[metric]))]
 
     if automl:
@@ -188,14 +192,15 @@ def _format_residuals(report):
             ("correction_encoding", "Correction encoding", None),
             ("n_anomalies", "Anomalies", "d"), ("anomaly_rate", "Anomaly rate", ".2%"),
             ("n_correction_patterns", "Correction patterns", "d"),
-        ))),
+        )) + _reliability(report)),
         ("Empirical common-state code lengths (bits)", _rows(report, (
             ("target_code_length_bits", "Target", ".3f"),
             ("prediction_code_length_bits", "Predictions", ".3f"),
             ("joint_code_length_bits", "Joint", ".3f"),
             ("target_conditional_code_length_bits", "Target given predictions", ".3f"),
             ("prediction_conditional_code_length_bits", "Predictions given target", ".3f"),
-        ))), ("Joint distribution", _rows(report, _JOINT_FIELDS)),
+        ))),
+        ("Joint distribution", _rows(report, _JOINT_FIELDS)),
     ])
 
 
@@ -218,10 +223,7 @@ def _format_table(report):
         debug_fields = _CODE_LENGTH_FIELDS["miscoding"] + _MISCODING_DEBUG_CONTEXT + (
             ("resolved_n_bins", "Numeric bins", "d"),
             ("n_samples", "Samples", "d"),
-            ("n_observed_joint_states", "Joint states", "d"),
-            ("mean_joint_occupancy", "Joint occupancy", ".4f"),
-            ("n_singleton_joint_states", "Joint singletons", "d"),
-            ("singleton_fraction", "Singleton fraction", ".4f"),
+            *_JOINT_FIELDS,
             ("is_reliable", "Reliable", None),
             ("failure_reason", "Failure reason", None),
         )
@@ -231,30 +233,49 @@ def _format_table(report):
         label: lambda value, key=key: _value(value, ".3f", key=key)
         for key, label in labels.items() if key.endswith("code_length_bits")
     }
-    body = table.to_string(index=False, max_rows=20, max_colwidth=24, line_width=78,
+    formatters["Feature"] = _feature_label
+    body = table.to_string(index=False, max_rows=20, max_colwidth=None, line_width=78,
                           formatters=formatters,
                           float_format=lambda value: _value(value, ".4f", key="table value"))
     units = "Code lengths in bits.\n" if "target_conditional_code_length_bits" in report.columns else ""
     return f"{title}\n{'=' * 78}\n{units}{body}\n{'=' * 78}"
 
 
+def _feature_label(value):
+    label = _text(value)
+    return label if len(label) <= 24 else label[:21] + "..."
+
+
 def _selected_features(report):
     if report.get("selected_lags") is not None:
-        return [("Selected lags", _feature_list(lag["feature_name"] for lag in report["selected_lags"]))]
-    features = report.get("selected_feature_names")
-    if features is None:
-        features = report.get("selected_features")
-    return [] if features is None else [("Selected features", _feature_list(features))]
+        label = "Selected lags"
+        values = [lag["feature_name"] for lag in report["selected_lags"]]
+    else:
+        label = "Selected features"
+        features = report.get("selected_feature_names")
+        if features is None:
+            features = report.get("selected_features")
+        if features is None:
+            return []
+        values = list(features)
+
+    text = ", ".join(_text(value) for value in values[:8]) if values else "(none)"
+    rows = [(label, text)]
+    if len(values) > 8:
+        rows.append(("", f"... (+{len(values) - 8} more)"))
+    return rows
 
 
-def _reliability(report):
+def _reliability(report, *, subset=False):
     rows = []
     reliable = report.get("is_reliable")
-    if reliable is not None:
-        rows.append(("Subset reliability", "Reliable" if reliable else "Unreliable"))
-    if report.get("failure_reason") is not None:
+    if "is_reliable" in report:
+        label = "Subset reliability" if subset else "Joint distribution reliability"
+        status = "Not assessed" if pd.isna(reliable) else ("Reliable" if reliable else "Unreliable")
+        rows.append((label, status))
+    if not pd.isna(report.get("failure_reason")):
         rows.append(("Failure reason", _text(report["failure_reason"])))
-    elif reliable is not None and not reliable:
+    elif not pd.isna(reliable) and not reliable:
         rows.append(("Failure reason", "Not provided"))
     return rows
 
@@ -280,16 +301,6 @@ def _value(value, spec, *, key):
 
 def _text(value):
     return " ".join(str(value).split())
-
-
-def _feature_list(features):
-    values = list(features)
-    if not values:
-        return "(none)"
-    text = ", ".join(_text(value) for value in values[:8])
-    if len(values) > 8:
-        text += f", ... (+{len(values) - 8} more)"
-    return text
 
 
 def _render(title, sections):

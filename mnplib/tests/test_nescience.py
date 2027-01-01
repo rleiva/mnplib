@@ -93,7 +93,7 @@ def test_model_nescience_warns_with_sparse_joint_diagnostics(functional):
     assert len(caught) == 1
     message = str(caught[0].message)
     for field in ("n_samples=30", "n_observed_joint_states=30", "resolved_n_bins=2",
-                  "mean_joint_occupancy=", "singleton_fraction=",
+                  "mean_joint_occupancy=", "singleton_state_fraction=",
                   "analysis report"):
         assert field in message
 

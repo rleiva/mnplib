@@ -18,7 +18,6 @@ distribution utilities.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Literal, get_args
 
 import numpy as np
@@ -31,6 +30,7 @@ from sklearn.utils.validation import check_is_fitted
 from ._types import XType, YType
 from ._rms import _rms_pair
 from .utils import (
+    _EmpiricalStatistics,
     _resolve_bins,
     _resolve_feature_names,
     _resolve_y_isnumeric,
@@ -39,13 +39,10 @@ from .utils import (
     empirical_distribution_array,
 )
 from .models.inputs import model_artifacts
-from ._diagnostics import warn_unreliable_estimate
+from ._diagnostics import EMPTY_JOINT_STATES, joint_state_diagnostics, warn_unreliable_estimate
 
 
 RankingCriterion = Literal["deficiency", "miscoding"]
-
-_SPARSE_JOINT_FAILURE = "joint_distribution_too_sparse"
-
 
 def miscoding(*, deficiency: float, surplus: float) -> float:
     """Return equal-weight RMS of deficiency and surplus.
@@ -54,16 +51,6 @@ def miscoding(*, deficiency: float, surplus: float) -> float:
     Normalized inputs yield a scalar in [0, 1].
     """
     return float(_rms_pair(float(deficiency), float(surplus)))
-
-
-@dataclass(frozen=True)
-class _EmpiricalStatistics:
-    """Scalar distribution statistics for code lengths and reliability checks."""
-
-    code_length  : float
-    n_samples    : int
-    n_states     : int
-    n_singletons : int
 
 
 class Miscoding(BaseEstimator):
@@ -512,6 +499,10 @@ class Miscoding(BaseEstimator):
             bin count for the subset, or None when no numeric discretization is
             applied, including an empty subset. Categorical variables retain
             their observed categories without binning.
+            For the joint distribution of the subset and target,
+            ``singleton_state_fraction`` is the share of observed states
+            seen once. ``singleton_sample_fraction`` is the share of samples
+            in those states and does not affect reliability.
             Unreliable estimates remain numerical and are reported quietly.
             The mask, indices, and names describe the requested columns.
             Constant columns are ignored when resolving bins and computing
@@ -836,12 +827,7 @@ class Miscoding(BaseEstimator):
             numeric=numeric,
             n_bins=n_bins,
         )
-        statistics = _EmpiricalStatistics(
-            code_length  = float(summary.code_length),
-            n_samples    = int(summary.n_samples),
-            n_states     = int(summary.n_states),
-            n_singletons = int(np.count_nonzero(summary.counts == 1)),
-        )
+        statistics = summary._statistics
         self._empirical_cache_[key] = statistics
         return statistics
 
@@ -937,14 +923,11 @@ class Miscoding(BaseEstimator):
                 "deficiency"               : deficiency,
                 "surplus"                  : 0.0,
                 "miscoding"                : self.aggregate_components(deficiency=deficiency, surplus=0.0),
+                "resolved_n_bins"          : None,
                 "is_reliable"              : True,
                 "failure_reason"           : None,
-                "resolved_n_bins"          : None,
                 "n_samples"                : int(self.n_samples_in_),
-                "n_observed_joint_states"  : None,
-                "mean_joint_occupancy"     : None,
-                "n_singleton_joint_states" : None,
-                "singleton_fraction"       : None,
+                **EMPTY_JOINT_STATES,
                 **(self._debug_subset_diagnostics(
                     selected, n_bins=self._resolve_n_bins_for_subset(1),
                 ) if self.debug else {}),
@@ -956,13 +939,8 @@ class Miscoding(BaseEstimator):
             y_included = True,
             n_bins     = n_bins,
         )
-        diagnostics = self._joint_reliability_diagnostics(
-            joint_statistics,
-            resolved_n_bins=(
-                n_bins if self.y_isnumeric_ or any(self.X_isnumeric_[j] for j in selected)
-                else None
-            ),
-        )
+        has_numeric = self.y_isnumeric_ or any(self.X_isnumeric_[j] for j in selected)
+        diagnostics = joint_state_diagnostics(joint_statistics)
         if self.debug:
             diagnostics.update(self._debug_subset_diagnostics(selected, n_bins=n_bins))
 
@@ -985,35 +963,8 @@ class Miscoding(BaseEstimator):
             "deficiency" : deficiency,
             "surplus"    : surplus,
             "miscoding"  : self.aggregate_components(deficiency=deficiency, surplus=surplus),
+            "resolved_n_bins": n_bins if has_numeric else None,
             **diagnostics,
-        }
-
-    @staticmethod
-    def _joint_reliability_diagnostics(
-        statistics: _EmpiricalStatistics, *, resolved_n_bins: int | None,
-    ) -> dict[str, object]:
-        """
-        Return reliability metadata for an observed joint distribution.
-        """
-        n_samples          = statistics.n_samples
-        n_states           = statistics.n_states
-        mean_occupancy     = float(n_samples / n_states)
-        n_singletons       = statistics.n_singletons
-        singleton_fraction = float(n_singletons / n_states)
-        is_reliable        = (
-            mean_occupancy >= 2.0
-            and singleton_fraction <= 0.5
-        )
-
-        return {
-            "is_reliable"              : bool(is_reliable),
-            "failure_reason"           : None if is_reliable else _SPARSE_JOINT_FAILURE,
-            "resolved_n_bins"          : resolved_n_bins,
-            "n_samples"                : n_samples,
-            "n_observed_joint_states"  : n_states,
-            "mean_joint_occupancy"     : mean_occupancy,
-            "n_singleton_joint_states" : n_singletons,
-            "singleton_fraction"       : singleton_fraction,
         }
 
     def _candidate_extensions(

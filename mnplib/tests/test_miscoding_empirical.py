@@ -184,7 +184,7 @@ def test_single_feature_reliability_reuses_statistics_from_fit(monkeypatch, reli
     assert report["is_reliable"] is reliable
     assert report["n_observed_joint_states"] == 8
     assert report["n_singleton_joint_states"] == (0 if reliable else 8)
-    assert report["singleton_fraction"] == (0.0 if reliable else 1.0)
+    assert report["singleton_state_fraction"] == (0.0 if reliable else 1.0)
     assert report["mean_joint_occupancy"] == (3.0 if reliable else 1.0)
     assert report["failure_reason"] == (None if reliable else "joint_distribution_too_sparse")
     for field in ("deficiency", "surplus", "miscoding"):

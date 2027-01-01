@@ -17,7 +17,7 @@ from mnplib.timeseries import TimeSeries
 RELIABILITY_FIELDS = {
     "is_reliable", "failure_reason", "n_samples", "resolved_n_bins",
     "n_observed_joint_states", "mean_joint_occupancy",
-    "n_singleton_joint_states", "singleton_fraction",
+    "n_singleton_joint_states", "singleton_state_fraction", "singleton_sample_fraction",
 }
 SCORES = ["deficiency", "surplus", "miscoding"]
 

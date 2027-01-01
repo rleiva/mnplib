@@ -22,7 +22,8 @@ DEBUG_FIELDS = CODE_FIELDS | {
 }
 JOINT_FIELDS = {
     "resolved_n_bins", "n_samples", "n_observed_joint_states", "mean_joint_occupancy",
-    "n_singleton_joint_states", "singleton_fraction", "is_reliable", "failure_reason",
+    "n_singleton_joint_states", "singleton_state_fraction", "singleton_sample_fraction",
+    "is_reliable", "failure_reason",
 }
 
 
@@ -79,6 +80,7 @@ def test_debug_code_lengths_match_empirical_distributions(kind, y_type):
         assert report["n_observed_feature_states"] == features.n_states
         assert report["n_observed_target_states"] == target.n_states
         assert report["n_observed_joint_states"] == joint.n_states
+        assert report["singleton_sample_fraction"] == joint.singleton_sample_fraction
         assert report["n_samples"] == len(X)
         assert report["target_n_bins"] == (bins if metric.y_isnumeric_ else None)
         assert report["resolved_n_bins"] == (bins if any(numeric) or metric.y_isnumeric_ else None)
@@ -161,7 +163,8 @@ def test_sparse_feature_report_keeps_feature_scores_numeric():
     assert row["failure_reason"] == "joint_distribution_too_sparse"
     assert row["n_observed_joint_states"] == 15
     assert row["n_singleton_joint_states"] == 15
-    assert row["singleton_fraction"] == 1
+    assert row["singleton_state_fraction"] == 1
+    assert row["singleton_sample_fraction"] == 1
     for key in ("deficiency", "surplus", "miscoding"):
         assert row[key] == 0
         assert metric.subset_analysis([0])[key] == 0
@@ -183,7 +186,7 @@ def test_empty_subset_debug_uses_defined_code_lengths(constant, y_type):
     assert report["deficiency"] == (0 if constant else 1)
     assert report["surplus"] == 0
     for key in ("resolved_n_bins", "n_observed_joint_states", "mean_joint_occupancy",
-                "n_singleton_joint_states", "singleton_fraction"):
+                "n_singleton_joint_states", "singleton_state_fraction", "singleton_sample_fraction"):
         assert report[key] is None
     assert report["target_n_bins"] == (_resolve_bins("auto", len(y)) if y_type == "numeric" else None)
 

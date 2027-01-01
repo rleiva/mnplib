@@ -9,6 +9,7 @@ from math import isfinite
 from typing import Any
 
 import pandas as pd
+from mnplib._diagnostics import JOINT_SUPPORT_FIELDS
 from mnplib.mismodel import mismodel
 from mnplib.miscoding import miscoding
 
@@ -50,8 +51,7 @@ def candidate_result_row(result, feature_names=None):
         "description_length": len(result.artifacts.model_string.encode("utf-8")),
         "is_reliable": result.is_reliable,
     }
-    for key in ("failure_reason", "resolved_n_bins", "n_samples", "n_observed_joint_states",
-                "mean_joint_occupancy", "n_singleton_joint_states", "singleton_fraction"):
+    for key in ("failure_reason", "resolved_n_bins", *JOINT_SUPPORT_FIELDS):
         row[key] = result.subset_diagnostics.get(key)
     extra = {key: value for key, value in metadata.items()
              if key not in row and key not in {"selected_features", "family", "model_name"}}
@@ -85,11 +85,10 @@ class CandidateResult:
     subset_diagnostics : dict[str, Any] = field(default_factory=dict)
 
     @property
-    def is_reliable(self) -> bool:
-        """
-        Return whether the candidate subset diagnostics are reliable.
-        """
-        return bool(self.subset_diagnostics.get("is_reliable", True))
+    def is_reliable(self) -> bool | None:
+        """Return the subset support decision, or None if it was not assessed."""
+        decision = self.subset_diagnostics.get("is_reliable")
+        return None if pd.isna(decision) else bool(decision)
 
     @property
     def estimator(self):

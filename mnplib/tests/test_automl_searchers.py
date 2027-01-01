@@ -70,7 +70,8 @@ COMMON_RESULT_COLUMNS = {
     "n_observed_joint_states",
     "mean_joint_occupancy",
     "n_singleton_joint_states",
-    "singleton_fraction",
+    "singleton_state_fraction",
+    "singleton_sample_fraction",
 }
 
 MODEL_SPECIFIC_COLUMNS = {
